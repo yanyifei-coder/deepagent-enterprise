@@ -103,6 +103,9 @@ deepagents 仍是 0.x，存在破坏性变更风险。依赖版本由 `uv.lock` 
 - 令牌：按“租户 + 用户 + 连接器”加密存储，支持刷新；管理员可撤销但看不到明文；令牌不进入沙箱和提示词。
 - 传输约束：租户注册的 MCP 服务器只允许远程 streamable HTTP。stdio 不走 OAuth，且会在 Harness 主机拉起子进程，与“Harness 本地不执行代码”冲突。
 - 危险工具：利用 `destructiveHint` 元数据置于人工审批之后；MCP 返回内容按不可信输入处理。
+- 工具命名：必须启用 `tool_name_prefix=True`（工具名形如 `<server>_<tool>`），否则多服务器同名工具无法区分；审批配置 `interrupt_on` 使用带前缀的最终工具名，MCP interceptor 里使用原始工具名与 `server_name`。
+- 凭证注入：凭证由应用配置或客户端 interceptor 注入，绝不作为模型可填写的工具参数；远程 HTTP 必须 TLS，并限制可连接主机，阻断 localhost 与云元数据地址（SSRF）。
+- API 待核：课程用的是 `langchain-mcp-adapters` 的 `MultiServerMCPClient`（支持 `tool_name_prefix`、`tool_interceptors`），本项目基线是 `langchain[mcp]` 的 `MCPAdapter`。实现 M1 前需确认新版适配器是否提供等价的前缀与拦截器能力，再定最终选型。
 
 ## 8. 管理后台
 
@@ -135,7 +138,7 @@ deepagents 仍是 0.x，存在破坏性变更风险。依赖版本由 `uv.lock` 
 | M0（已完成） | 租户上下文、会话 API、服务端沙箱执行、命令策略、审批中断、审计落库、SSE、mock 沙箱与 E2B 适配层 |
 | M1-1（已完成） | 管理后台基础 API（成员/角色、Skills 登记与发布审核）、Skills 数据库只读后端与 Agent 接入 |
 | M1（剩余） | OIDC/SCIM、Postgres RLS 与持久 checkpointer、MCP 连接器与 OAuth、React + shadcn/ui 工作台 |
-| M2 | 预热池与快照恢复、异步长任务、策略编辑、成本看板、评测体系 |
+| M2 | 预热池与快照恢复、异步长任务、Event Streaming v3、`FilesystemPermission` 声明式权限、Todo 规划、评测体系与成本看板 |
 | M3 | 私有化 Helm、KMS/BYOK、SIEM 导出、专属节点池 |
 
 ## 11. 待决项
@@ -145,11 +148,32 @@ deepagents 仍是 0.x，存在破坏性变更风险。依赖版本由 `uv.lock` 
 3. 企业身份源（OIDC/SAML 供应商）与 SCIM 对接范围。
 4. E2B 单机版在目标并发下的实测数据（冷启动、并发创建、暂停恢复）。
 
-## 12. 参考资料（2026-12-06 核实）
+## 12. 参考课程与采纳清单
+
+用户提供的中文课程：[datawhalechina/deepagents-in-action](https://github.com/datawhalechina/deepagents-in-action)（《Deep Agents 实战》，17 章）。文字内容采用 CC BY-NC-SA 4.0，本项目只记录链接和结论，不复制原文。
+
+| 课程章节 | 对本项目的价值 | 采纳计划 |
+| --- | --- | --- |
+| 第 3 章 虚拟文件系统 | Backend 与上下文工程语义 | 已通过 `DbSkillBackend` + `CompositeBackend` 实践 |
+| 第 7 章 Skills | 渐进式披露、技能匹配 | 已实现数据库发布/可见性控制；脚本物化待 M1 |
+| 第 9 章 HITL | `interrupt_on`、审批恢复协议、`when` 条件中断 | M1 MCP 工具审批按带前缀工具名配置；现有命令审批继续用 `interrupt()` |
+| 第 10 章 沙箱 | 沙箱隔离与安全运行代码 | E2B 接入时按此章做冒烟测试 |
+| 第 11 章 文件系统权限 | `FilesystemPermission` 声明式规则、first-match-wins、默认允许 | M2 加 `/skills/**` 只读基线；注意它不覆盖 `execute` 与 MCP 工具 |
+| 第 12 章 MCP | 工具前缀、名称冲突、stdio 风险、凭证注入 | M1 直接采纳，见第 7 节 |
+| 第 13 章 评分量规 | `RubricMiddleware` 验收闭环 | M2 评测体系 |
+| 第 14 章 Streaming | Event Streaming v3 typed projections、前端事件适配 | M2 替换当前步骤级 SSE，支持 token/子 Agent/工具事件 |
+| 第 16 章 动态子 Agent | 代码编排多 Agent | M2 长任务编排 |
+| 第 17 章 决策模型 | 模型路由与 Auto Mode | 管理后台模型路由 |
+| v0.7 迁移章 | 默认提示词变轻、Todo 不再默认、中间件原位覆盖 | 升级依赖时用评测与 Trace 回归；需要规划时显式启用 `TodoListMiddleware` |
+
+重要边界（课程明确强调）：`FilesystemPermission` 只覆盖内置文件工具，不覆盖自定义工具、MCP 工具和沙箱 `execute`；规则无匹配时默认允许，白名单必须以全局拒绝结尾。
+
+## 13. 参考资料（2026-12-06 核实）
 
 - [deepagents sandboxes](https://docs.langchain.com/oss/python/deepagents/sandboxes)
 - [LangChain sandbox integrations](https://docs.langchain.com/oss/python/integrations/sandboxes)
 - [Deep Agents Skills](https://docs.langchain.com/oss/python/deepagents/skills)
+- [Deep Agents 实战课程（datawhalechina）](https://github.com/datawhalechina/deepagents-in-action)
 - [MCP in LangChain: stateless protocol, elicitation](https://langchain.com/blog/mcp-in-langchain-stateless-protocol-elicitation-and-more)
 - [MCP Authorization spec (2025-06-18)](https://modelcontextprotocol.io/specification/2025-06-18/basic/authorization)
 - [E2B Runtime / Embed](https://github.com/e2b-dev/runtime)

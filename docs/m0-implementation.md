@@ -129,7 +129,7 @@ M1-1 测试项：
 | 默认 SQLite、租户隔离只在应用层 | Postgres + RLS |
 | 开发态 HMAC 令牌 | OIDC/SAML + SCIM |
 | mock 沙箱返回固定输出 | 接 E2B Embed 真沙箱 |
-| SSE 是步骤级事件 | 逐 token 流式输出 |
+| SSE 是步骤级事件 | Event Streaming v3（typed projections，支持 token/子 Agent/工具事件） |
 | 无前端页面；管理后台只有 API 没有 UI | React + shadcn/ui（M1 剩余） |
 | 无 MCP 连接器与 OAuth；Skill 脚本未物化到沙箱 | M1 剩余 |
 | 会话列表/接口未按项目分层，无配额和成本看板 | M1/M2 |
