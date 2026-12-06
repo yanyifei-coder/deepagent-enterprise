@@ -1,3 +1,5 @@
+import asyncio
+import sys
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
@@ -17,6 +19,11 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 from .config import get_settings
+
+# Windows' default Proactor loop cannot run psycopg async connections; the
+# selector loop works on every platform.
+if sys.platform == "win32":
+    asyncio.set_event_loop_policy(asyncio.WindowsSelectorEventLoopPolicy())
 
 
 class Base(DeclarativeBase):
@@ -157,11 +164,17 @@ SyncSessionFactory = sessionmaker(sync_engine, expire_on_commit=False)
 
 @asynccontextmanager
 async def lifespan(_app):
+    from .harness import init_checkpointer, shutdown_checkpointer
+
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
-    yield
-    await engine.dispose()
-    sync_engine.dispose()
+    await init_checkpointer()
+    try:
+        yield
+    finally:
+        await shutdown_checkpointer()
+        await engine.dispose()
+        sync_engine.dispose()
 
 
 async def add_audit(

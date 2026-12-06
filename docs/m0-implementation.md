@@ -1,4 +1,4 @@
-# M0、M1-1、M1-2 与 M1-3 实现说明
+# M0、M1-1、M1-2、M1-3 与 M1-4 实现说明
 
 > 本文只描述当前仓库里已经实现的内容。目标架构见 [设计文档](design.md)。
 
@@ -110,7 +110,7 @@ uv run pytest -q
 uv run ruff check src tests
 ```
 
-2026-12-06 结果：`11 passed`；ruff `All checks passed!`。
+2026-12-06 结果：SQLite `11 passed`；Postgres 冒烟同样 `11 passed`；ruff `All checks passed!`。Postgres 冒烟使用一次性 `postgres:16` 容器（端口 55432、独立测试库），验证后已删除。
 
 M0 测试项：
 
@@ -154,7 +154,7 @@ M1-2 测试项：
 
 | 边界 | 升级方向 |
 | --- | --- |
-| `InMemorySaver` 仅进程内有效，重启后审批丢失 | Postgres checkpointer |
+| `InMemorySaver` 仅进程内有效 | 已在 M1-4 实现自动切换 Postgres checkpointer；SQLite 仍回退内存 |
 | 默认 SQLite、租户隔离只在应用层 | Postgres + RLS |
 | 开发态 HMAC 令牌 | OIDC/SAML + SCIM |
 | mock 沙箱返回固定输出 | 接 E2B Embed 真沙箱 |
@@ -189,3 +189,11 @@ SANDBOX_MODE=e2b E2B_DOMAIN=http://your-linux-host:3000 uv run uvicorn agent_har
 - 新版 shadcn 的 `DialogTrigger` 使用 `render={<Button .../>}`，不是 Radix 的 `asChild`；`Select.onValueChange` 返回 `string | null`，已做空值兜底。
 - 验证：`npm run build` 通过（Next 16.5.0，Turbopack）；启动后端与 Next 开发服务器后，`/api/health` 直连和经前端代理均返回 `{"status":"ok"}`，首页返回 200。测试服务器已停止。
 - 边界：消息历史只存在浏览器当前页面，刷新后不恢复；OAuth 同意页在弹窗中打开，回调在后端完成；尚未做移动端深度适配与长期会话持久化。
+
+## 12. M1-4 持久 checkpointer
+
+- 依赖新增 `langgraph-checkpoint-postgres`；`DATABASE_URL` 指向 Postgres 时，`harness.init_checkpointer()` 在应用启动阶段切换到 `AsyncPostgresSaver` 并执行 `setup()` 建表，关停时释放连接；SQLite 仍使用进程内 `InMemorySaver`。
+- 审批中断状态随之持久化，跨进程/重启后可恢复（前提是使用同一 `thread_id` 且数据库可用）。
+- Windows 开发环境的默认 Proactor 事件循环无法运行 psycopg 异步连接，`db.py` 在导入时切换为 Selector 事件循环；Linux 生产不受影响。
+- 修复：SSE 过滤历史工具输出原来依赖同步 `get_state`，Postgres saver 不支持；改为 `aget_state` 后两个后端行为一致。
+- 验证：一次性 `postgres:16` 容器 + 独立测试库，全量测试 `11 passed`；SQLite 同样 `11 passed`；容器已删除。测试改用 `tests/conftest.py` 统一 client fixture，并按测试清空业务表，保证双后端隔离。

@@ -3,6 +3,7 @@ from deepagents.backends import CompositeBackend
 from deepagents.middleware.skills import SkillsMiddleware
 from langchain_core.tools import BaseTool
 from langchain_openai import ChatOpenAI
+from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
 
 from .config import get_settings
@@ -11,9 +12,41 @@ from .middleware import policy_guard
 from .sandbox import build_backend
 from .skills import DbSkillBackend
 
-# M0 uses an in-process checkpointer. Swap for a Postgres checkpointer before
-# running more than one worker (approvals must survive process restarts).
-CHECKPOINTER = InMemorySaver()
+# Default is in-process; init_checkpointer() upgrades this to a durable
+# Postgres checkpointer when DATABASE_URL points at Postgres.
+CHECKPOINTER: BaseCheckpointSaver = InMemorySaver()
+_checkpoint_cm = None
+
+
+def _postgres_conn_string() -> str | None:
+    url = get_settings().database_url
+    if url.startswith("postgresql+psycopg://"):
+        return url.replace("postgresql+psycopg://", "postgresql://", 1)
+    if url.startswith("postgresql://"):
+        return url
+    return None
+
+
+async def init_checkpointer() -> None:
+    """Switch to a durable Postgres checkpointer when configured."""
+    global CHECKPOINTER, _checkpoint_cm
+    conn = _postgres_conn_string()
+    if conn is None:
+        return
+    from langgraph.checkpoint.postgres.aio import AsyncPostgresSaver
+
+    _checkpoint_cm = AsyncPostgresSaver.from_conn_string(conn)
+    saver = await _checkpoint_cm.__aenter__()
+    await saver.setup()
+    CHECKPOINTER = saver
+
+
+async def shutdown_checkpointer() -> None:
+    global CHECKPOINTER, _checkpoint_cm
+    if _checkpoint_cm is not None:
+        await _checkpoint_cm.__aexit__(None, None, None)
+        _checkpoint_cm = None
+        CHECKPOINTER = InMemorySaver()
 
 
 def build_model():

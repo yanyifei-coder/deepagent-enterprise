@@ -61,9 +61,9 @@ def _tool_outputs(result: dict, known_ids: set[str]) -> list[str]:
     ]
 
 
-def _existing_tool_ids(agent, config: dict) -> set[str]:
+async def _existing_tool_ids(agent, config: dict) -> set[str]:
     try:
-        state = agent.get_state(config)
+        state = await agent.aget_state(config)
         messages = (state.values or {}).get("messages", [])
     except Exception:  # noqa: BLE001 - a missing thread has no prior tool messages
         return set()
@@ -91,7 +91,7 @@ async def run(db: AsyncSession, session: SessionRow, prompt: str, principal: Pri
             }
             agent = build_agent(principal, tools=tools, interrupt_on=interrupt_on)
             config = {"configurable": {"thread_id": session.id}}
-            known_ids = _existing_tool_ids(agent, config)
+            known_ids = await _existing_tool_ids(agent, config)
             result = await agent.ainvoke(
                 {"messages": [{"role": "user", "content": prompt}]},
                 config=config,
@@ -170,7 +170,7 @@ async def decide(
             }
             agent = build_agent(principal, tools=tools, interrupt_on=interrupt_on)
             config = {"configurable": {"thread_id": session.id}}
-            known_ids = _existing_tool_ids(agent, config)
+            known_ids = await _existing_tool_ids(agent, config)
             resumed = await agent.ainvoke(
                 Command(resume=resume_value),
                 config=config,

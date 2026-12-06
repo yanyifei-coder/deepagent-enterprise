@@ -1,13 +1,11 @@
 import os
 from contextlib import asynccontextmanager
-from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
 os.environ.setdefault("DATABASE_URL", "sqlite+aiosqlite:///./data/test.db")
 os.environ.setdefault("SANDBOX_MODE", "mock")
 
-import pytest
 from fastapi.testclient import TestClient
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage
@@ -16,7 +14,6 @@ from langchain_core.tools import tool
 from sqlalchemy import select
 
 from agent_harness import harness, sandbox, service
-from agent_harness.app import app
 from agent_harness.db import McpGrant, SyncSessionFactory
 from agent_harness.mcp import decrypt_token
 
@@ -62,14 +59,6 @@ def create_connector(client: TestClient, headers: dict, *, name: str = "billing"
     }, headers=headers)
     assert response.status_code == 201, response.text
     return response.json()["id"]
-
-
-@pytest.fixture()
-def client():
-    Path("data").mkdir(exist_ok=True)
-    Path("data/test.db").unlink(missing_ok=True)
-    with TestClient(app) as test_client:
-        yield test_client
 
 
 def test_connector_registry_is_tenant_scoped(client):

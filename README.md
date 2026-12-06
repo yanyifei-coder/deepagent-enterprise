@@ -14,8 +14,9 @@
 - M1-1：管理后台基础 API（成员、Skills）和按租户隔离的数据库 Skills 后端；Agent 只能读取已发布的 Skill。
 - M1-2：MCP 连接器注册表、按用户 OAuth 委托、令牌加密存储、工具名前缀和高危工具审批。
 - M1-3：Next.js + shadcn/ui 前端工作台与管理后台（会话、SSE 对话、审批、连接器、Skills、成员、审计）。
+- M1-4：持久 checkpointer——`DATABASE_URL` 指向 Postgres 时自动切换 `AsyncPostgresSaver`，审批可跨进程恢复；SQLite 保持内存回退。
 
-OIDC/SCIM、Postgres RLS 与持久 checkpointer 仍在后续阶段。
+OIDC/SCIM 与 Postgres RLS 仍在后续阶段。
 
 ## 运行
 
@@ -57,7 +58,7 @@ docker compose up --build
 ## M0 边界
 
 - 租户隔离靠应用层的 `tenant_id` 过滤，M1 会增加 Postgres RLS 作为第二道防线。
-- Checkpointer 是进程内的 `InMemorySaver`，多 worker 或重启前必须换成 Postgres checkpointer。
+- Checkpointer：Postgres 时为持久 `AsyncPostgresSaver`（审批可跨进程恢复），SQLite 时为进程内内存回退。
 - 前端是开发态工作台，消息历史只保存在浏览器当前页面，刷新后不恢复；真正的 E2B 沙箱（需要带 KVM 的 Linux 主机）尚未实现。MCP OAuth 令牌加密密钥来自开发环境的 `AUTH_SECRET`，生产需换 KMS。
 
 使用自托管 E2B 时：

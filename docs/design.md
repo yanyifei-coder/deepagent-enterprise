@@ -140,7 +140,8 @@ deepagents 仍是 0.x，存在破坏性变更风险。依赖版本由 `uv.lock` 
 | M1-1（已完成） | 管理后台基础 API（成员/角色、Skills 登记与发布审核）、Skills 数据库只读后端与 Agent 接入 |
 | M1-2（已完成） | MCP 连接器注册表、按用户 OAuth 委托、令牌加密存储、工具名前缀与高危工具审批 |
 | M1-3（已完成） | Next.js + shadcn/ui 工作台：登录、会话、SSE 对话、审批面板、连接器/Skills/成员/审计管理页 |
-| M1（剩余） | OIDC/SCIM、Postgres RLS 与持久 checkpointer |
+| M1-4（已完成） | 持久 checkpointer：DATABASE_URL 指向 Postgres 时自动切换 AsyncPostgresSaver，SQLite 保持内存回退；已在真实 Postgres 上跑通全量测试 |
+| M1（剩余） | OIDC/SCIM、Postgres RLS |
 | M2 | 预热池与快照恢复、异步长任务、Event Streaming v3、`FilesystemPermission` 声明式权限、Todo 规划、评测体系与成本看板 |
 | M3 | 私有化 Helm、KMS/BYOK、SIEM 导出、专属节点池 |
 

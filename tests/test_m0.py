@@ -5,16 +5,13 @@ os.environ.setdefault("DATABASE_URL", "sqlite+aiosqlite:///./data/test.db")
 os.environ.setdefault("SANDBOX_MODE", "mock")
 
 import subprocess
-from pathlib import Path
 
-import pytest
 from fastapi.testclient import TestClient
 from langchain_core.language_models.chat_models import BaseChatModel
 from langchain_core.messages import AIMessage
 from langchain_core.outputs import ChatGeneration, ChatResult
 
 from agent_harness import harness, sandbox
-from agent_harness.app import app
 
 
 class ScriptedModel(BaseChatModel):
@@ -61,14 +58,6 @@ def run_sse(client: TestClient, session_id: str, prompt: str, headers: dict) -> 
     )
     assert response.status_code == 200, response.text
     return response.text
-
-
-@pytest.fixture()
-def client():
-    Path("data").mkdir(exist_ok=True)
-    Path("data/test.db").unlink(missing_ok=True)
-    with TestClient(app) as test_client:
-        yield test_client
 
 
 def test_harness_never_starts_local_subprocess(client, monkeypatch):

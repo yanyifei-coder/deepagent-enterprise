@@ -15,6 +15,7 @@ dependencies = [
     "pydantic-settings",
     "httpx",
     "cryptography",
+    "langgraph-checkpoint-postgres",
 ]
 
 [project.optional-dependencies]
