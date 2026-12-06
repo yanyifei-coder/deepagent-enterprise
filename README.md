@@ -10,7 +10,7 @@
 
 ## M1-1 进展
 
-已加入管理后台基础 API（`/api/admin/members`、`/api/admin/skills`）和按租户隔离的数据库 Skills 后端；Agent 只能读取已发布的 Skill。前端界面、OIDC/SCIM、Postgres RLS 与持久 checkpointer、MCP OAuth 仍在后续阶段。
+已加入管理后台基础 API（`/api/admin/members`、`/api/admin/skills`）和按租户隔离的数据库 Skills 后端；Agent 只能读取已发布的 Skill。也已加入 MCP 连接器注册表、按用户 OAuth 委托、令牌加密存储、工具名前缀和高危工具审批。前端界面、OIDC/SCIM、Postgres RLS 与持久 checkpointer 仍在后续阶段。
 
 ## 运行
 
@@ -43,7 +43,7 @@ docker compose up --build
 
 - 租户隔离靠应用层的 `tenant_id` 过滤，M1 会增加 Postgres RLS 作为第二道防线。
 - Checkpointer 是进程内的 `InMemorySaver`，多 worker 或重启前必须换成 Postgres checkpointer。
-- 管理后台目前只有 API；MCP OAuth、前端界面和真正的 E2B 沙箱（需要带 KVM 的 Linux 主机）尚未实现。
+- 管理后台目前只有 API；前端界面和真正的 E2B 沙箱（需要带 KVM 的 Linux 主机）尚未实现。MCP OAuth 已实现，但令牌加密密钥来自开发环境的 `AUTH_SECRET`，生产需换 KMS。
 
 使用自托管 E2B 时：
 

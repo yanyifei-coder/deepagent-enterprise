@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .context import Principal
 from .db import ApprovalRow, SessionRow, add_audit
 from .harness import build_agent
+from .mcp import connector_tools
 from .middleware import tool_log
 
 
@@ -21,12 +22,27 @@ class RunResult:
     tool_outputs: list[str] | None = None
 
 
-def _interrupt_command(result: dict) -> str | None:
+def _interrupt_info(result: dict) -> dict | None:
+    """Normalize command approvals and standard HITL tool approvals."""
     interrupts = result.get("__interrupt__") or []
     if not interrupts:
         return None
     value = interrupts[0].value
-    return value.get("command") if isinstance(value, dict) else None
+    if not isinstance(value, dict):
+        return None
+    if value.get("command"):
+        return {"kind": "command", "command": value["command"], "actions": []}
+    actions = value.get("action_requests") or []
+    if actions:
+        normalized = [
+            {
+                "name": action.get("name"),
+                "args": action.get("args", action.get("arguments", {})),
+            }
+            for action in actions
+        ]
+        return {"kind": "tool", "command": "", "actions": normalized}
+    return None
 
 
 def _final_text(result: dict) -> str:
@@ -69,43 +85,50 @@ async def run(db: AsyncSession, session: SessionRow, prompt: str, principal: Pri
             db, tenant_id=principal.tenant_id, user_id=principal.user_id,
             session_id=session.id, event_type="run.started", payload={"prompt": prompt},
         )
-        agent = build_agent(principal)
-        config = {"configurable": {"thread_id": session.id}}
-        known_ids = _existing_tool_ids(agent, config)
-        result = await agent.ainvoke(
-            {"messages": [{"role": "user", "content": prompt}]},
-            config=config,
-        )
-        tool_outputs = _tool_outputs(result, known_ids)
-        calls = tool_log.get() or []
-        await _audit_tool_calls(db, session, principal, calls)
-
-        command = _interrupt_command(result)
-        if command:
-            approval = ApprovalRow(
-                tenant_id=principal.tenant_id, user_id=principal.user_id,
-                session_id=session.id, command=command,
+        async with connector_tools(principal, db) as (tools, risky):
+            interrupt_on = {
+                name: {"allowed_decisions": ["approve", "reject"]} for name in risky
+            }
+            agent = build_agent(principal, tools=tools, interrupt_on=interrupt_on)
+            config = {"configurable": {"thread_id": session.id}}
+            known_ids = _existing_tool_ids(agent, config)
+            result = await agent.ainvoke(
+                {"messages": [{"role": "user", "content": prompt}]},
+                config=config,
             )
-            db.add(approval)
-            await db.commit()
+            tool_outputs = _tool_outputs(result, known_ids)
+            await _audit_tool_calls(db, session, principal, tool_log.get() or [])
+
+            info = _interrupt_info(result)
+            if info:
+                approval = ApprovalRow(
+                    tenant_id=principal.tenant_id, user_id=principal.user_id,
+                    session_id=session.id, kind=info["kind"], command=info["command"],
+                    payload={"actions": info["actions"]},
+                )
+                db.add(approval)
+                await db.commit()
+                await add_audit(
+                    db, tenant_id=principal.tenant_id, user_id=principal.user_id,
+                    session_id=session.id, event_type="approval.requested",
+                    payload={
+                        "approval_id": approval.id, "kind": info["kind"],
+                        "command": info["command"], "actions": info["actions"],
+                    },
+                )
+                return RunResult(
+                    status="awaiting_approval", approval_id=approval.id,
+                    command=info["command"] or None, tool_outputs=tool_outputs,
+                )
+
             await add_audit(
                 db, tenant_id=principal.tenant_id, user_id=principal.user_id,
-                session_id=session.id, event_type="approval.requested",
-                payload={"approval_id": approval.id, "command": command},
+                session_id=session.id, event_type="run.completed",
+                payload={"text": _final_text(result)},
             )
             return RunResult(
-                status="awaiting_approval", approval_id=approval.id, command=command,
-                tool_outputs=tool_outputs,
+                status="completed", text=_final_text(result), tool_outputs=tool_outputs
             )
-
-        await add_audit(
-            db, tenant_id=principal.tenant_id, user_id=principal.user_id,
-            session_id=session.id, event_type="run.completed",
-            payload={"text": _final_text(result)},
-        )
-        return RunResult(
-            status="completed", text=_final_text(result), tool_outputs=tool_outputs
-        )
     finally:
         tool_log.reset(token)
 
@@ -136,23 +159,32 @@ async def decide(
     session = result.scalar_one()
     token = tool_log.set([])
     try:
-        agent = build_agent(principal)
-        config = {"configurable": {"thread_id": session.id}}
-        known_ids = _existing_tool_ids(agent, config)
-        resumed = await agent.ainvoke(
-            Command(resume=decision),
-            config=config,
+        actions = (approval.payload or {}).get("actions") or []
+        resume_value = (
+            {"decisions": [{"type": decision} for _ in actions]}
+            if approval.kind == "tool" else decision
         )
-        await _audit_tool_calls(db, session, principal, tool_log.get() or [])
-        text = _final_text(resumed)
-        await add_audit(
-            db, tenant_id=principal.tenant_id, user_id=principal.user_id,
-            session_id=session.id, event_type="run.completed",
-            payload={"text": text, "after_approval": approval.id},
-        )
-        return RunResult(
-            status="completed", text=text,
-            tool_outputs=_tool_outputs(resumed, known_ids),
-        )
+        async with connector_tools(principal, db) as (tools, risky):
+            interrupt_on = {
+                name: {"allowed_decisions": ["approve", "reject"]} for name in risky
+            }
+            agent = build_agent(principal, tools=tools, interrupt_on=interrupt_on)
+            config = {"configurable": {"thread_id": session.id}}
+            known_ids = _existing_tool_ids(agent, config)
+            resumed = await agent.ainvoke(
+                Command(resume=resume_value),
+                config=config,
+            )
+            await _audit_tool_calls(db, session, principal, tool_log.get() or [])
+            text = _final_text(resumed)
+            await add_audit(
+                db, tenant_id=principal.tenant_id, user_id=principal.user_id,
+                session_id=session.id, event_type="run.completed",
+                payload={"text": text, "after_approval": approval.id},
+            )
+            return RunResult(
+                status="completed", text=text,
+                tool_outputs=_tool_outputs(resumed, known_ids),
+            )
     finally:
         tool_log.reset(token)

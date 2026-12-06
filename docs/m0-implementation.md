@@ -1,4 +1,4 @@
-# M0 与 M1-1 实现说明
+# M0、M1-1 与 M1-2 实现说明
 
 > 本文只描述当前仓库里已经实现的内容。目标架构见 [设计文档](design.md)。
 
@@ -13,19 +13,21 @@
 
 | 路径 | 职责 |
 | --- | --- |
-| `src/agent_harness/app.py` | FastAPI 路由、SSE 事件、管理员角色校验、成员与 Skills 管理 API |
-| `src/agent_harness/service.py` | 运行 Agent、处理中断、恢复审批、写审计 |
-| `src/agent_harness/harness.py` | deepagents Agent 工厂、模型与 checkpointer 装配 |
+| `src/agent_harness/app.py` | FastAPI 路由、SSE 事件、管理员角色校验、成员/Skills/MCP 管理 API |
+| `src/agent_harness/service.py` | 运行 Agent、加载 MCP 工具、处理两类审批中断、恢复与审计 |
+| `src/agent_harness/harness.py` | deepagents Agent 工厂、模型、MCP 工具与 checkpointer 装配 |
 | `src/agent_harness/middleware.py` | 工具调用层的策略拦截与审批中断 |
 | `src/agent_harness/policies.py` | 需审批/直接拒绝的命令规则 |
 | `src/agent_harness/sandbox.py` | mock 沙箱、E2B 适配器、后端工厂 |
 | `src/agent_harness/db.py` | SQLAlchemy 模型、审计/会话工具函数、同步会话工厂 |
 | `src/agent_harness/skills.py` | 租户级只读 Skills 后端（实现 deepagents 后端协议） |
+| `src/agent_harness/mcp.py` | OAuth 发现/PKCE、令牌加解密、远程 MCP 工具加载与前缀 |
 | `src/agent_harness/security.py` | 开发态 HMAC 令牌签发与校验 |
 | `src/agent_harness/context.py` | 租户上下文 `contextvar` |
 | `src/agent_harness/config.py` | 环境变量配置 |
 | `tests/test_m0.py` | M0 端到端测试 |
 | `tests/test_m1_skills.py` | 成员权限、Skills 发布流程与租户隔离测试 |
+| `tests/test_m1_mcp.py` | MCP 注册表、OAuth 回调、令牌加密、工具前缀与审批测试 |
 | `docker-compose.yml` / `Dockerfile` | Postgres + API 容器编排 |
 | `README.md` | 快速开始与 M0 边界 |
 
@@ -48,6 +50,12 @@
 | GET | `/api/admin/skills/{id}` | Skill 包详情与文件内容 |
 | POST | `/api/admin/skills/{id}/publish` | 发布，版本号递增 |
 | POST | `/api/admin/skills/{id}/unpublish` | 撤回为草稿 |
+| GET / POST | `/api/admin/mcp/connectors` | 连接器列表 / 注册（仅管理员） |
+| PATCH | `/api/admin/mcp/connectors/{id}` | 启用或停用连接器 |
+| GET | `/api/mcp/connectors` | 成员可见的连接器及授权状态 |
+| POST | `/api/mcp/connectors/{id}/authorize` | 生成带 PKCE 的 OAuth 授权 URL |
+| GET | `/api/mcp/oauth/callback` | OAuth 回调，换取并加密存储令牌 |
+| POST | `/api/mcp/connectors/{id}/disconnect` | 撤销当前用户的授权 |
 
 SSE 事件：`run.started`、`tool.executed`、`approval.requested`、`run.completed`、`error`。事件粒度是工具调用与运行状态，不是逐 token 输出。
 
@@ -57,12 +65,14 @@ SSE 事件：`run.started`、`tool.executed`、`approval.requested`、`run.compl
 | --- | --- |
 | `sessions` | `id`、`tenant_id`、`user_id`、`title`、`created_at` |
 | `audit_events` | `id`、`tenant_id`、`user_id`、`session_id`、`event_type`、`payload`(JSON)、`created_at` |
-| `approvals` | `id`、`tenant_id`、`user_id`、`session_id`、`command`、`status`、`created_at` |
+| `approvals` | `id`、`tenant_id`、`user_id`、`session_id`、`command`、`kind`(`command`/`tool`)、`payload`(JSON)、`status`、`created_at` |
 | `members` | `id`、`tenant_id`、`user_id`、`role`、`created_at`，租户+用户唯一 |
 | `skill_packages` | `id`、`tenant_id`、`name`、`description`、`visibility`、`status`、`version`、`content_hash` |
 | `skill_files` | `id`、`package_id`、`path`、`content`，包+路径唯一 |
+| `mcp_connectors` | `id`、`tenant_id`、`name`、`url`、`auth_mode`、`scopes`、`tool_allowlist`、`risk_tools`、`enabled` |
+| `mcp_grants` | `id`、`tenant_id`、`user_id`、`connector_id`、`access_token`(密文)、`refresh_token`(密文)、`scope`、`expires_at` |
 
-审计事件类型：`auth.login`、`session.created`、`run.started`、`tool.call`、`approval.requested`、`approval.decided`、`run.completed`、`admin.member.upsert`、`admin.skill.created`、`admin.skill.status`。应用只追加，不提供改写接口。
+审计事件类型：`auth.login`、`session.created`、`run.started`、`tool.call`、`approval.requested`、`approval.decided`、`run.completed`、`admin.member.upsert`、`admin.skill.created`、`admin.skill.status`、`admin.mcp_connector.created`、`admin.mcp_connector.toggled`、`mcp.oauth.started`、`mcp.oauth.connected`、`mcp.oauth.disconnected`。应用只追加，不提供改写接口。
 
 ## 5. 执行链路
 
@@ -96,7 +106,7 @@ uv run pytest -q
 uv run ruff check src tests
 ```
 
-2026-12-06 结果：`8 passed`；ruff `All checks passed!`。
+2026-12-06 结果：`11 passed`；ruff `All checks passed!`。
 
 M0 测试项：
 
@@ -112,6 +122,12 @@ M1-1 测试项：
 7. `test_skill_backend_is_tenant_scoped_and_read_only` — 跨租户不可见、运行时只读。
 8. `test_member_management_requires_admin_role` — 成员接口角色校验与审计。
 
+M1-2 测试项：
+
+9. `test_connector_registry_is_tenant_scoped` — 连接器跨租户不可见、拒绝 localhost 地址。
+10. `test_oauth_authorize_callback_and_encrypted_storage` — PKCE 授权 URL、回调换令牌、加密存储与篡改 state 拒绝。
+11. `test_prefixed_tool_requires_approval_and_executes` — 带前缀工具触发 `interrupt_on` 审批并恢复执行。
+
 ## 7. M1-1 增量实现
 
 - `DbSkillBackend` 实现 deepagents 的后端协议，`CompositeBackend` 把 `/skills/` 路由到它；技能源路径为 `/skills/tenant/`，目录结构是 `/tenant/<skill-name>/SKILL.md`。
@@ -121,7 +137,16 @@ M1-1 测试项：
 - 身份显式绑定：`StreamingResponse` 在独立任务中运行，请求级 `contextvar` 不会传播，因此 `build_agent(principal)` 把租户/用户显式传给 Skills 后端和策略中间件。
 - SSE 只推送本轮新增的工具结果，避免把同一 thread 的历史工具消息重复发给前端。
 
-## 8. 已知边界与升级方向
+## 8. M1-2 增量实现
+
+- 连接器只允许 `http(s)` 远程地址，显式拒绝 localhost；不提供 stdio 配置，Harness 不会拉起本地子进程。
+- OAuth 按用户委托：授权码 + PKCE(S256) + `resource` 参数；遵循 RFC 9728 / RFC 8414 做端点发现，失败时回退到 `/authorize`、`/token`。
+- 令牌用 Fernet 加密后入库，密钥由 `AUTH_SECRET` 派生；管理员可停用连接器、成员可撤销自己的授权，但任何接口都不返回令牌明文。
+- 工具加载走 `fastmcp.Client` + `MCPAdapter`，按 `tool_allowlist` 过滤，并为工具名加 `<connector>_` 前缀；`risk_tools` 中的工具通过 `interrupt_on` 走标准 HITL 审批。
+- 审批表现为两类：`kind=command`（自研命令策略，`Command(resume="approve")`）与 `kind=tool`（标准 HITL，`Command(resume={"decisions": ...})`）；同一批工具审批共用一条记录，批准/拒绝会应用到该批全部动作。
+- 运行时才拿令牌：每次运行通过 `connector_tools()` 上下文加载工具，结束时关闭 MCP 客户端；令牌不进入提示词或沙箱。
+
+## 9. 已知边界与升级方向
 
 | 边界 | 升级方向 |
 | --- | --- |
@@ -131,13 +156,15 @@ M1-1 测试项：
 | mock 沙箱返回固定输出 | 接 E2B Embed 真沙箱 |
 | SSE 是步骤级事件 | Event Streaming v3（typed projections，支持 token/子 Agent/工具事件） |
 | 无前端页面；管理后台只有 API 没有 UI | React + shadcn/ui（M1 剩余） |
-| 无 MCP 连接器与 OAuth；Skill 脚本未物化到沙箱 | M1 剩余 |
+| MCP OAuth 令牌密钥来自 `AUTH_SECRET`，不是 KMS | 生产换 KMS / BYOK |
+| 工具审批批量只支持整批同一决策 | 前端逐条审批 |
+| Skill 脚本未物化到沙箱 | M1 剩余 |
 | 会话列表/接口未按项目分层，无配额和成本看板 | M1/M2 |
 | `docker compose` 编排未在本机实测 | 部署前跑通并补冒烟测试 |
 
 最初口头描述的 M0 曾包含“Skills 数据库后端”，实际在 M1-1 才实现，文档已按当前代码更新。
 
-## 9. 接入 E2B
+## 10. 接入 E2B
 
 E2B Embed 需要 Linux x86-64/arm64 主机、KVM 与 `/dev/net/tun`、Docker Engine 27+、Compose 2.24+，建议 12 GiB 内存与 20 GiB 磁盘。Windows 开发机不能直接跑。
 

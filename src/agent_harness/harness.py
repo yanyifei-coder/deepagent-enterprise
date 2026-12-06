@@ -1,6 +1,7 @@
 from deepagents import create_deep_agent
 from deepagents.backends import CompositeBackend
 from deepagents.middleware.skills import SkillsMiddleware
+from langchain_core.tools import BaseTool
 from langchain_openai import ChatOpenAI
 from langgraph.checkpoint.memory import InMemorySaver
 
@@ -22,14 +23,20 @@ def build_model():
     return ChatOpenAI(model=model, temperature=0)
 
 
-def build_agent(principal: Principal):
+def build_agent(
+    principal: Principal,
+    tools: list[BaseTool] | None = None,
+    interrupt_on: dict[str, dict] | None = None,
+):
     backend = CompositeBackend(
         default=build_backend(),
         routes={"/skills/": DbSkillBackend(principal.tenant_id)},
     )
     return create_deep_agent(
         model=build_model(),
+        tools=tools or [],
         backend=backend,
+        interrupt_on=interrupt_on,
         middleware=[
             policy_guard(principal),
             SkillsMiddleware(backend=backend, sources=["/skills/tenant/"]),

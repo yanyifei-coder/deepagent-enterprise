@@ -1,16 +1,20 @@
 import hashlib
 import json
 import re
-from datetime import UTC, datetime
+import secrets
+from datetime import UTC, datetime, timedelta
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import select
 
+from . import mcp as mcp_helpers
 from .context import Principal, set_principal
 from .db import (
     ApprovalRow,
+    McpConnector,
+    McpGrant,
     MemberRow,
     SessionFactory,
     SessionRow,
@@ -65,6 +69,19 @@ class SkillRequest(BaseModel):
     description: str = ""
     visibility: str = "tenant"
     files: dict[str, str]
+
+
+class ConnectorRequest(BaseModel):
+    name: str
+    url: str
+    auth_mode: str = "none"  # none | oauth
+    scopes: list[str] = []
+    tool_allowlist: list[str] = []
+    risk_tools: list[str] = []
+
+
+class ConnectorToggle(BaseModel):
+    enabled: bool
 
 
 def _sse(event: str, data: dict) -> str:
@@ -177,7 +194,10 @@ async def list_approvals(principal: Principal = Depends(auth)):
             ).order_by(ApprovalRow.created_at.desc())
         )
         return [
-            {"id": a.id, "session_id": a.session_id, "command": a.command}
+            {
+                "id": a.id, "session_id": a.session_id, "command": a.command,
+                "kind": a.kind, "payload": a.payload,
+            }
             for a in result.scalars()
         ]
 
@@ -383,3 +403,202 @@ async def publish_skill(package_id: str, principal: Principal = Depends(auth)):
 async def unpublish_skill(package_id: str, principal: Principal = Depends(auth)):
     require_role(principal, "tenant_admin", "platform_admin")
     return await _set_skill_status(package_id, "draft", principal)
+
+
+@app.get("/api/admin/mcp/connectors")
+async def list_connectors(principal: Principal = Depends(auth)):
+    require_role(principal, "tenant_admin", "platform_admin", "auditor")
+    async with SessionFactory() as db:
+        result = await db.execute(
+            select(McpConnector).where(McpConnector.tenant_id == principal.tenant_id)
+        )
+        return [
+            {
+                "id": c.id, "name": c.name, "url": c.url, "auth_mode": c.auth_mode,
+                "scopes": c.scopes, "tool_allowlist": c.tool_allowlist,
+                "risk_tools": c.risk_tools, "enabled": c.enabled,
+            }
+            for c in result.scalars()
+        ]
+
+
+@app.post("/api/admin/mcp/connectors", status_code=201)
+async def create_connector(body: ConnectorRequest, principal: Principal = Depends(auth)):
+    require_role(principal, "tenant_admin", "platform_admin")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]{0,63}", body.name):
+        raise HTTPException(status_code=400, detail="invalid connector name")
+    if body.auth_mode not in {"none", "oauth"}:
+        raise HTTPException(status_code=400, detail="unsupported auth_mode")
+    try:
+        url = mcp_helpers.validate_connector_url(body.url)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    async with SessionFactory() as db:
+        exists = await db.execute(
+            select(McpConnector).where(
+                McpConnector.tenant_id == principal.tenant_id, McpConnector.name == body.name
+            )
+        )
+        if exists.scalar_one_or_none():
+            raise HTTPException(status_code=409, detail="connector name already exists")
+        connector = McpConnector(
+            tenant_id=principal.tenant_id, name=body.name, url=url,
+            auth_mode=body.auth_mode, scopes=body.scopes,
+            tool_allowlist=body.tool_allowlist, risk_tools=body.risk_tools,
+            enabled=True,
+        )
+        db.add(connector)
+        await db.commit()
+        await add_audit(
+            db, tenant_id=principal.tenant_id, user_id=principal.user_id,
+            event_type="admin.mcp_connector.created",
+            payload={"connector_id": connector.id, "name": body.name, "url": url},
+        )
+    return {"id": connector.id, "name": connector.name, "enabled": True}
+
+
+@app.patch("/api/admin/mcp/connectors/{connector_id}")
+async def toggle_connector(
+    connector_id: str, body: ConnectorToggle, principal: Principal = Depends(auth)
+):
+    require_role(principal, "tenant_admin", "platform_admin")
+    async with SessionFactory() as db:
+        result = await db.execute(
+            select(McpConnector).where(
+                McpConnector.id == connector_id, McpConnector.tenant_id == principal.tenant_id
+            )
+        )
+        connector = result.scalar_one_or_none()
+        if connector is None:
+            raise HTTPException(status_code=404, detail="connector not found")
+        connector.enabled = body.enabled
+        await db.commit()
+        await add_audit(
+            db, tenant_id=principal.tenant_id, user_id=principal.user_id,
+            event_type="admin.mcp_connector.toggled",
+            payload={"connector_id": connector.id, "enabled": body.enabled},
+        )
+    return {"id": connector_id, "enabled": body.enabled}
+
+
+@app.get("/api/mcp/connectors")
+async def my_connectors(principal: Principal = Depends(auth)):
+    async with SessionFactory() as db:
+        result = await db.execute(
+            select(McpConnector).where(
+                McpConnector.tenant_id == principal.tenant_id, McpConnector.enabled.is_(True)
+            )
+        )
+        grants = await db.execute(
+            select(McpGrant).where(
+                McpGrant.tenant_id == principal.tenant_id, McpGrant.user_id == principal.user_id
+            )
+        )
+        connected = {g.connector_id for g in grants.scalars()}
+        return [
+            {
+                "id": c.id, "name": c.name, "auth_mode": c.auth_mode,
+                "connected": c.id in connected or c.auth_mode == "none",
+            }
+            for c in result.scalars()
+        ]
+
+
+@app.post("/api/mcp/connectors/{connector_id}/authorize")
+async def authorize_connector(connector_id: str, principal: Principal = Depends(auth)):
+    async with SessionFactory() as db:
+        result = await db.execute(
+            select(McpConnector).where(
+                McpConnector.id == connector_id, McpConnector.tenant_id == principal.tenant_id,
+                McpConnector.enabled.is_(True),
+            )
+        )
+        connector = result.scalar_one_or_none()
+        if connector is None:
+            raise HTTPException(status_code=404, detail="connector not found")
+        if connector.auth_mode != "oauth":
+            raise HTTPException(status_code=400, detail="connector does not use oauth")
+        verifier = secrets.token_urlsafe(64)[:128]
+        state = mcp_helpers.make_state(principal, connector.id, verifier)
+        endpoints = await mcp_helpers.discover_auth_endpoints(connector.url)
+        url = mcp_helpers.authorization_url(
+            connector, endpoints, state, mcp_helpers.pkce_challenge(verifier)
+        )
+        await add_audit(
+            db, tenant_id=principal.tenant_id, user_id=principal.user_id,
+            event_type="mcp.oauth.started", payload={"connector_id": connector.id},
+        )
+    return {"authorize_url": url}
+
+
+@app.get("/api/mcp/oauth/callback")
+async def oauth_callback(code: str, state: str):
+    try:
+        payload = mcp_helpers.read_state(state)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    tenant_id = payload["tenant_id"]
+    user_id = payload["user_id"]
+    async with SessionFactory() as db:
+        result = await db.execute(
+            select(McpConnector).where(
+                McpConnector.id == payload["connector_id"],
+                McpConnector.tenant_id == tenant_id,
+            )
+        )
+        connector = result.scalar_one_or_none()
+        if connector is None:
+            raise HTTPException(status_code=404, detail="connector not found")
+        token = await mcp_helpers.exchange_code(connector, code, payload["verifier"])
+        grant_result = await db.execute(
+            select(McpGrant).where(
+                McpGrant.tenant_id == tenant_id, McpGrant.user_id == user_id,
+                McpGrant.connector_id == connector.id,
+            )
+        )
+        grant = grant_result.scalar_one_or_none()
+        if grant is None:
+            grant = McpGrant(
+                tenant_id=tenant_id, user_id=user_id, connector_id=connector.id
+            )
+            db.add(grant)
+        grant.access_token = mcp_helpers.encrypt_token(token["access_token"])
+        grant.refresh_token = (
+            mcp_helpers.encrypt_token(token["refresh_token"])
+            if token.get("refresh_token") else None
+        )
+        grant.scope = token.get("scope", "")
+        expires_in = token.get("expires_in")
+        grant.expires_at = (
+            datetime.now(UTC) + timedelta(seconds=int(expires_in)) if expires_in else None
+        )
+        await db.commit()
+        await add_audit(
+            db, tenant_id=tenant_id, user_id=user_id,
+            event_type="mcp.oauth.connected", payload={"connector_id": connector.id},
+        )
+    return {"status": "connected", "connector_id": connector.id}
+
+
+@app.post("/api/mcp/connectors/{connector_id}/disconnect")
+async def disconnect_connector(connector_id: str, principal: Principal = Depends(auth)):
+    async with SessionFactory() as db:
+        result = await db.execute(
+            select(McpGrant).where(
+                McpGrant.connector_id == connector_id,
+                McpGrant.tenant_id == principal.tenant_id,
+                McpGrant.user_id == principal.user_id,
+            )
+        )
+        grant = result.scalar_one_or_none()
+        if grant is None:
+            raise HTTPException(status_code=404, detail="grant not found")
+        await db.delete(grant)
+        await db.commit()
+        await add_audit(
+            db, tenant_id=principal.tenant_id, user_id=principal.user_id,
+            event_type="mcp.oauth.disconnected", payload={"connector_id": connector_id},
+        )
+    return {"status": "disconnected"}

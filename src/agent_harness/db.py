@@ -5,6 +5,7 @@ from uuid import uuid4
 
 from sqlalchemy import (
     JSON,
+    Boolean,
     DateTime,
     String,
     Text,
@@ -52,7 +53,9 @@ class ApprovalRow(Base):
     tenant_id: Mapped[str] = mapped_column(String, index=True)
     user_id: Mapped[str] = mapped_column(String, index=True)
     session_id: Mapped[str] = mapped_column(String, index=True)
-    command: Mapped[str] = mapped_column(String)
+    command: Mapped[str] = mapped_column(String, default="")
+    kind: Mapped[str] = mapped_column(String, default="command", index=True)
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)
     status: Mapped[str] = mapped_column(String, default="pending", index=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=lambda: datetime.now(UTC)
@@ -97,6 +100,41 @@ class SkillFile(Base):
     package_id: Mapped[str] = mapped_column(String, index=True)
     path: Mapped[str] = mapped_column(String)
     content: Mapped[str] = mapped_column(Text)
+
+
+class McpConnector(Base):
+    __tablename__ = "mcp_connectors"
+    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_mcp_tenant_name"),)
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid4()))
+    tenant_id: Mapped[str] = mapped_column(String, index=True)
+    name: Mapped[str] = mapped_column(String, index=True)
+    url: Mapped[str] = mapped_column(String)
+    auth_mode: Mapped[str] = mapped_column(String, default="none")
+    scopes: Mapped[list] = mapped_column(JSON, default=list)
+    tool_allowlist: Mapped[list] = mapped_column(JSON, default=list)
+    risk_tools: Mapped[list] = mapped_column(JSON, default=list)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
+
+
+class McpGrant(Base):
+    __tablename__ = "mcp_grants"
+    __table_args__ = (
+        UniqueConstraint("tenant_id", "user_id", "connector_id", name="uq_mcp_grant"),
+    )
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid4()))
+    tenant_id: Mapped[str] = mapped_column(String, index=True)
+    user_id: Mapped[str] = mapped_column(String, index=True)
+    connector_id: Mapped[str] = mapped_column(String, index=True)
+    access_token: Mapped[str] = mapped_column(Text)
+    refresh_token: Mapped[str | None] = mapped_column(Text, default=None)
+    scope: Mapped[str] = mapped_column(String, default="")
+    expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
 
 
 def _engine():

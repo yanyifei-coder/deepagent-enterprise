@@ -103,9 +103,10 @@ deepagents 仍是 0.x，存在破坏性变更风险。依赖版本由 `uv.lock` 
 - 令牌：按“租户 + 用户 + 连接器”加密存储，支持刷新；管理员可撤销但看不到明文；令牌不进入沙箱和提示词。
 - 传输约束：租户注册的 MCP 服务器只允许远程 streamable HTTP。stdio 不走 OAuth，且会在 Harness 主机拉起子进程，与“Harness 本地不执行代码”冲突。
 - 危险工具：利用 `destructiveHint` 元数据置于人工审批之后；MCP 返回内容按不可信输入处理。
-- 工具命名：必须启用 `tool_name_prefix=True`（工具名形如 `<server>_<tool>`），否则多服务器同名工具无法区分；审批配置 `interrupt_on` 使用带前缀的最终工具名，MCP interceptor 里使用原始工具名与 `server_name`。
+- 工具命名：工具名必须形如 `<connector>_<tool>`，否则多服务器同名工具无法区分；审批配置 `interrupt_on` 使用带前缀的最终工具名。课程里的 `MultiServerMCPClient(tool_name_prefix=True)` 在新版 `MCPAdapter` 中没有等价参数，本项目在 `mcp.py` 适配层用 `tool.model_copy(update={"name": ...})` 实现（已验证可正常调用）；新版如需 interceptor，应改用 `fastmcp.Client` 的扩展点或退回旧适配器。
 - 凭证注入：凭证由应用配置或客户端 interceptor 注入，绝不作为模型可填写的工具参数；远程 HTTP 必须 TLS，并限制可连接主机，阻断 localhost 与云元数据地址（SSRF）。
-- API 待核：课程用的是 `langchain-mcp-adapters` 的 `MultiServerMCPClient`（支持 `tool_name_prefix`、`tool_interceptors`），本项目基线是 `langchain[mcp]` 的 `MCPAdapter`。实现 M1 前需确认新版适配器是否提供等价的前缀与拦截器能力，再定最终选型。
+- 已核实：`langchain[mcp]` 的 `MCPAdapter` 通过 `fastmcp.Client(url, auth=...)` 支持 Bearer Token 字符串和 `"oauth"`；本项目走自己的 OAuth 授权码流程，把访问令牌作为 Bearer 传给客户端，不把客户端交互留在服务端。
+- 实现状态（M1-2）：租户管理员注册连接器；成员发起 OAuth（PKCE + S256 + `resource` 参数）、回调换令牌；令牌按“租户 + 用户 + 连接器”用 Fernet 加密存储（密钥由 `AUTH_SECRET` 派生，生产应换 KMS）；只加载远程 HTTP 服务器，禁止 localhost/stdio；工具前缀与高危工具审批已接入 Agent。
 
 ## 8. 管理后台
 
@@ -137,7 +138,8 @@ deepagents 仍是 0.x，存在破坏性变更风险。依赖版本由 `uv.lock` 
 | --- | --- |
 | M0（已完成） | 租户上下文、会话 API、服务端沙箱执行、命令策略、审批中断、审计落库、SSE、mock 沙箱与 E2B 适配层 |
 | M1-1（已完成） | 管理后台基础 API（成员/角色、Skills 登记与发布审核）、Skills 数据库只读后端与 Agent 接入 |
-| M1（剩余） | OIDC/SCIM、Postgres RLS 与持久 checkpointer、MCP 连接器与 OAuth、React + shadcn/ui 工作台 |
+| M1-2（已完成） | MCP 连接器注册表、按用户 OAuth 委托、令牌加密存储、工具名前缀与高危工具审批 |
+| M1（剩余） | OIDC/SCIM、Postgres RLS 与持久 checkpointer、React + shadcn/ui 工作台 |
 | M2 | 预热池与快照恢复、异步长任务、Event Streaming v3、`FilesystemPermission` 声明式权限、Todo 规划、评测体系与成本看板 |
 | M3 | 私有化 Helm、KMS/BYOK、SIEM 导出、专属节点池 |
 

@@ -11,6 +11,8 @@ class Settings(BaseSettings):
     model: str = "openai:gpt-5.5"
     sandbox_mode: str = "mock"  # mock | e2b
     e2b_domain: str | None = None
+    mcp_oauth_client_id: str = "harness"
+    mcp_oauth_redirect_uri: str = "http://localhost:8000/api/mcp/oauth/callback"
 
 
 @lru_cache
