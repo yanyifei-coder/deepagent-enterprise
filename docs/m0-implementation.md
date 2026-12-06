@@ -239,4 +239,22 @@ SANDBOX_MODE=e2b E2B_DOMAIN=http://your-linux-host:3000 uv run uvicorn agent_har
 1. **路径感知的资源元数据发现**：优先请求 `/.well-known/oauth-protected-resource/<url路径>`（FastMCP 4.x 带 `/mcp` 后缀），再回退到 origin 级元数据，再取 RFC 8414 / OIDC 发现；`/mcp` 的 401 会返回 `WWW-Authenticate: Bearer resource_metadata=...`（与规范一致）。
 2. **RFC 7591 动态客户端注册（DCR）**：`MCPAdapter`/FastMCP 生态的服务器普遍要求 DCR；`register_client()` 向 `registration_endpoint` 注册 `redirect_uris`/PKCE 公共客户端，返回的 `client_id` 持久化到 `mcp_connectors.client_id_registered`，授权 URL 与换令牌优先使用该 ID，未提供 DCR 的服务器回退到固定 `MCP_OAUTH_CLIENT_ID`。
 
-实测结果（服务器以假 Gitee 凭证本地运行，端口 8100）：路径感知发现命中、`/register` 成功返回 `client_id`（UUID）、授权 URL 正确携带该 `client_id`、`redirect_uri` 指向我们的回调、401 挑战头符合规范。**未实测**：浏览器同意页 → Gitee 真实登录 → 令牌兑换 → 工具调用，需要用户在 `reference/mymcp/.env` 填入真实 Gitee 应用凭证后按其 README 启动。
+实测结果（服务器以假 Gitee 凭证本地运行，端口 8100）：路径感知发现命中、`/register` 成功返回 `client_id`（UUID）、授权 URL 正确携带该 `client_id`、`redirect_uri` 指向我们的回调、401 挑战头符合规范。
+
+**端到端实测（用户提供的真实 Gitee OAuth 凭证）已通过**，完整链路：
+
+```
+harness(:8001) 发起授权 → 用户 MCP 服务器(:8000) DCR → Gitee 登录授权
+→ OAuthProxy 回调 → harness 换令牌并加密落库
+→ connector_tools 加载 7 个带前缀工具（mymcp_get_time 等）
+→ Agent 调用 get_time 返回 "[yanyifei_wz] 服务器当前时间..."
+→ 高危工具 save_note 触发 interrupt → 批准 → "[yanyifei_wz] 已保存（共 1 条）"
+```
+
+过程中发现并处理的三个真实互操作问题：
+
+1. **服务器未配置 `valid_scopes` 时任何 scope 都会被 DCR/授权拒绝**（`invalid_scope`）：连接器改为——连接器未配置 scope 时，注册与授权均不带 scope 参数。
+2. **OAuthProxy 同意页的浏览器绑定 Cookie 在 HTTP 环境 + 部分浏览器下会丢失**，导致 Gitee 回调时报 "Authorization session mismatch"：在本地测试副本 `reference/mymcp/server_gitee.py` 给 `OAuthProxy` 加了 `require_authorization_consent=False`（仅测试用途，原仓库未改；生产应部署 HTTPS 后保留绑定校验）。
+3. **授权错误分支**：OAuthProxy 出错时回跳带 `error/error_description` 而非 `code`，回调端点已增加错误分支，直接透出具体原因而不是笼统的 422。
+
+测试凭证已写入 `reference/mymcp/.env`（目录不入 git）；由于凭证出现在过聊天记录中，建议用户在 Gitee 后台重置该应用的 Client Secret。两个测试进程已停止。
