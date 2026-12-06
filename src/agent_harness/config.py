@@ -22,6 +22,7 @@ class Settings(BaseSettings):
     oidc_user_claim: str = "preferred_username"
     oidc_role_claim: str = "groups"
     oidc_role_mapping: str = "{}"  # JSON: {"<idp group>": "<harness role>"}
+    mcp_allow_local: bool = False  # dev-only: allow localhost MCP servers
 
 
 @lru_cache

@@ -623,7 +623,19 @@ async def authorize_connector(connector_id: str, principal: Principal = Depends(
 
 
 @app.get("/api/mcp/oauth/callback")
-async def oauth_callback(code: str, state: str):
+async def oauth_callback(
+    code: str | None = None,
+    state: str | None = None,
+    error: str | None = None,
+    error_description: str | None = None,
+):
+    if error:
+        raise HTTPException(
+            status_code=400,
+            detail=f"MCP server returned authorization error: {error} - {error_description or ''}",
+        )
+    if not code or not state:
+        raise HTTPException(status_code=422, detail="callback requires code and state")
     try:
         payload = mcp_helpers.read_state(state)
     except ValueError as exc:

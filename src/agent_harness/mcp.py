@@ -51,7 +51,8 @@ def validate_connector_url(url: str) -> str:
     parsed = urlparse(url)
     if parsed.scheme not in {"http", "https"} or not parsed.netloc:
         raise ValueError("only remote http(s) MCP servers are allowed")
-    if parsed.hostname in {"localhost", "127.0.0.1", "::1"}:
+    localhost = parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+    if localhost and not get_settings().mcp_allow_local:
         raise ValueError("localhost MCP servers are not allowed")
     return url
 
@@ -117,16 +118,19 @@ def _client_id(connector: McpConnector) -> str:
 async def register_client(connector: McpConnector, endpoints: dict) -> str:
     """RFC 7591 dynamic client registration against the MCP server's AS."""
     settings = get_settings()
+    document = {
+        "client_name": f"agent-harness-{connector.name}",
+        "redirect_uris": [settings.mcp_oauth_redirect_uri],
+        "grant_types": ["authorization_code"],
+        "response_types": ["code"],
+        "token_endpoint_auth_method": "none",
+    }
+    if connector.scopes:
+        document["scope"] = " ".join(connector.scopes)
     async with httpx.AsyncClient(timeout=10) as client:
         response = await client.post(
             endpoints["registration_endpoint"],
-            json={
-                "client_name": f"agent-harness-{connector.name}",
-                "redirect_uris": [settings.mcp_oauth_redirect_uri],
-                "grant_types": ["authorization_code"],
-                "response_types": ["code"],
-                "token_endpoint_auth_method": "none",
-            },
+            json=document,
             headers={"Accept": "application/json"},
         )
     response.raise_for_status()
@@ -143,12 +147,13 @@ def authorization_url(connector: McpConnector, endpoints: dict, state: str, chal
         "response_type": "code",
         "client_id": _client_id(connector),
         "redirect_uri": settings.mcp_oauth_redirect_uri,
-        "scope": " ".join(connector.scopes or []),
         "state": state,
         "code_challenge": challenge,
         "code_challenge_method": "S256",
         "resource": connector.url,
     }
+    if connector.scopes:
+        params["scope"] = " ".join(connector.scopes)
     return f"{endpoints['authorization_endpoint']}?{urlencode(params)}"
 
 
