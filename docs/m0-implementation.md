@@ -1,4 +1,4 @@
-# M0、M1-1、M1-2、M1-3 与 M1-4 实现说明
+# M0、M1-1、M1-2、M1-3、M1-4 与 M1-5 实现说明
 
 > 本文只描述当前仓库里已经实现的内容。目标架构见 [设计文档](design.md)。
 
@@ -110,7 +110,7 @@ uv run pytest -q
 uv run ruff check src tests
 ```
 
-2026-12-06 结果：SQLite `11 passed`；Postgres 冒烟同样 `11 passed`；ruff `All checks passed!`。Postgres 冒烟使用一次性 `postgres:16` 容器（端口 55432、独立测试库），验证后已删除。
+2026-12-06 结果：SQLite `11 passed`（RLS 测试按设计跳过）；Postgres `12 passed`（含越权断言）；ruff `All checks passed!`。Postgres 冒烟使用一次性 `postgres:16` 容器（端口 55432、独立测试库），验证后已删除。
 
 M0 测试项：
 
@@ -155,6 +155,7 @@ M1-2 测试项：
 | 边界 | 升级方向 |
 | --- | --- |
 | `InMemorySaver` 仅进程内有效 | 已在 M1-4 实现自动切换 Postgres checkpointer；SQLite 仍回退内存 |
+| 租户隔离曾只在应用层 | 已在 M1-5 实现 Postgres RLS（FORCE + `app.tenant_id` + 事务内降权角色） |
 | 默认 SQLite、租户隔离只在应用层 | Postgres + RLS |
 | 开发态 HMAC 令牌 | OIDC/SAML + SCIM |
 | mock 沙箱返回固定输出 | 接 E2B Embed 真沙箱 |
@@ -208,3 +209,11 @@ SANDBOX_MODE=e2b E2B_DOMAIN=http://your-linux-host:3000 uv run uvicorn agent_har
     .venv/Scripts/python scripts/verify_restart_recovery.py phase2
   docker rm -f harness-pg-smoke
   ```
+
+## 13. M1-5 Postgres RLS
+
+- 业务表（sessions、audit_events、approvals、members、skill_packages、skill_files、mcp_connectors、mcp_grants）启用 `ENABLE/FORCE ROW LEVEL SECURITY`；`skill_files` 通过子查询关联 `skill_packages.tenant_id`。
+- 每个事务开始时由 SQLAlchemy `after_begin` 事件执行 `SELECT set_config('app.tenant_id', ..., true)` 并 `SET LOCAL role = 'harness_app'`（NOSUPERUSER、NOBYPASSRLS）。第二步是关键：Docker 的引导用户是超级用户，会静默绕过 RLS，降权后遗漏租户过滤的查询会被直接拒绝。
+- 应用代码统一走 `tenant_db(principal)`，会话把 `tenant_id` 写入 `session.info`；`StreamingResponse` 任务中丢失的 contextvar 不再影响隔离。
+- 旁路：策略保留 `app.bypass_rls = 'on'` 例外，目前仅测试清理可用；清理脚本以超级用户身份运行本身就不受 RLS 限制。
+- 验证：`tests/test_m1_rls.py` 用 `tenant_admin` 身份跨租户查询（带与不带条件）都返回空；Postgres 全量 `12 passed`，SQLite `11 passed` + 1 skipped；重启恢复脚本在 RLS 生效下复跑通过。

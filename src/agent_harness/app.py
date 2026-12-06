@@ -16,13 +16,13 @@ from .db import (
     McpConnector,
     McpGrant,
     MemberRow,
-    SessionFactory,
     SessionRow,
     SkillFile,
     SkillPackage,
     add_audit,
     lifespan,
     list_audit,
+    tenant_db,
 )
 from .security import issue_token, verify_token
 from .service import decide, run
@@ -100,7 +100,7 @@ async def health():
 async def dev_login(body: DevLogin):
     """Development-only token issuance. M1 replaces this with OIDC/SAML."""
     principal = Principal(body.tenant_id, body.user_id, body.role)
-    async with SessionFactory() as db:
+    async with tenant_db(principal) as db:
         await add_audit(
             db, tenant_id=principal.tenant_id, user_id=principal.user_id,
             event_type="auth.login", payload={"mode": "dev"},
@@ -118,7 +118,7 @@ async def create_session(body: NewSession, principal: Principal = Depends(auth))
     session = SessionRow(
         tenant_id=principal.tenant_id, user_id=principal.user_id, title=body.title
     )
-    async with SessionFactory() as db:
+    async with tenant_db(principal) as db:
         db.add(session)
         await db.commit()
         await add_audit(
@@ -131,7 +131,7 @@ async def create_session(body: NewSession, principal: Principal = Depends(auth))
 
 @app.get("/api/sessions")
 async def list_sessions(principal: Principal = Depends(auth)):
-    async with SessionFactory() as db:
+    async with tenant_db(principal) as db:
         result = await db.execute(
             select(SessionRow).where(
                 SessionRow.tenant_id == principal.tenant_id,
@@ -147,7 +147,7 @@ async def list_sessions(principal: Principal = Depends(auth)):
 @app.post("/api/sessions/{session_id}/runs")
 async def run_session(session_id: str, body: RunRequest, principal: Principal = Depends(auth)):
     async def events():
-        async with SessionFactory() as db:
+        async with tenant_db(principal) as db:
             result = await db.execute(
                 select(SessionRow).where(
                     SessionRow.id == session_id, SessionRow.tenant_id == principal.tenant_id
@@ -173,7 +173,7 @@ async def run_session(session_id: str, body: RunRequest, principal: Principal = 
 
 @app.get("/api/sessions/{session_id}/audit")
 async def session_audit(session_id: str, principal: Principal = Depends(auth)):
-    async with SessionFactory() as db:
+    async with tenant_db(principal) as db:
         events = [
             e for e in await list_audit(db, principal.tenant_id, limit=500)
             if e.session_id == session_id
@@ -186,7 +186,7 @@ async def session_audit(session_id: str, principal: Principal = Depends(auth)):
 
 @app.get("/api/approvals")
 async def list_approvals(principal: Principal = Depends(auth)):
-    async with SessionFactory() as db:
+    async with tenant_db(principal) as db:
         result = await db.execute(
             select(ApprovalRow).where(
                 ApprovalRow.tenant_id == principal.tenant_id,
@@ -206,7 +206,7 @@ async def list_approvals(principal: Principal = Depends(auth)):
 async def decide_approval(
     approval_id: str, body: DecisionRequest, principal: Principal = Depends(auth)
 ):
-    async with SessionFactory() as db:
+    async with tenant_db(principal) as db:
         result = await db.execute(
             select(ApprovalRow).where(
                 ApprovalRow.id == approval_id, ApprovalRow.tenant_id == principal.tenant_id
@@ -232,7 +232,7 @@ async def admin_audit(
     principal: Principal = Depends(auth), limit: int = Query(default=100, le=1000)
 ):
     require_role(principal, "tenant_admin", "platform_admin", "auditor")
-    async with SessionFactory() as db:
+    async with tenant_db(principal) as db:
         events = await list_audit(db, principal.tenant_id, limit=limit)
         return [
             {
@@ -264,7 +264,7 @@ async def _get_skill(db, tenant_id: str, package_id: str) -> SkillPackage:
 @app.get("/api/admin/members")
 async def list_members(principal: Principal = Depends(auth)):
     require_role(principal, "tenant_admin", "platform_admin", "auditor")
-    async with SessionFactory() as db:
+    async with tenant_db(principal) as db:
         result = await db.execute(
             select(MemberRow).where(MemberRow.tenant_id == principal.tenant_id)
         )
@@ -280,7 +280,7 @@ async def upsert_member(body: MemberRequest, principal: Principal = Depends(auth
     allowed = {"member", "project_admin", "tenant_admin", "auditor"}
     if body.role not in allowed:
         raise HTTPException(status_code=400, detail="unsupported role")
-    async with SessionFactory() as db:
+    async with tenant_db(principal) as db:
         result = await db.execute(
             select(MemberRow).where(
                 MemberRow.tenant_id == principal.tenant_id, MemberRow.user_id == body.user_id
@@ -305,7 +305,7 @@ async def upsert_member(body: MemberRequest, principal: Principal = Depends(auth
 @app.get("/api/admin/skills")
 async def list_skills(principal: Principal = Depends(auth)):
     require_role(principal, "tenant_admin", "platform_admin", "auditor")
-    async with SessionFactory() as db:
+    async with tenant_db(principal) as db:
         result = await db.execute(
             select(SkillPackage).where(SkillPackage.tenant_id == principal.tenant_id)
         )
@@ -325,7 +325,7 @@ async def create_skill(body: SkillRequest, principal: Principal = Depends(auth))
         raise HTTPException(status_code=400, detail="invalid skill name")
     if "SKILL.md" not in body.files:
         raise HTTPException(status_code=400, detail="SKILL.md is required")
-    async with SessionFactory() as db:
+    async with tenant_db(principal) as db:
         exists = await db.execute(
             select(SkillPackage).where(
                 SkillPackage.tenant_id == principal.tenant_id, SkillPackage.name == body.name
@@ -354,7 +354,7 @@ async def create_skill(body: SkillRequest, principal: Principal = Depends(auth))
 @app.get("/api/admin/skills/{package_id}")
 async def get_skill(package_id: str, principal: Principal = Depends(auth)):
     require_role(principal, "tenant_admin", "platform_admin", "auditor")
-    async with SessionFactory() as db:
+    async with tenant_db(principal) as db:
         package = await _get_skill(db, principal.tenant_id, package_id)
         files = await db.execute(
             select(SkillFile).where(SkillFile.package_id == package.id)
@@ -370,7 +370,7 @@ async def get_skill(package_id: str, principal: Principal = Depends(auth)):
 async def _set_skill_status(
     package_id: str, status: str, principal: Principal
 ) -> dict:
-    async with SessionFactory() as db:
+    async with tenant_db(principal) as db:
         package = await _get_skill(db, principal.tenant_id, package_id)
         if status == "published":
             files = await db.execute(
@@ -408,7 +408,7 @@ async def unpublish_skill(package_id: str, principal: Principal = Depends(auth))
 @app.get("/api/admin/mcp/connectors")
 async def list_connectors(principal: Principal = Depends(auth)):
     require_role(principal, "tenant_admin", "platform_admin", "auditor")
-    async with SessionFactory() as db:
+    async with tenant_db(principal) as db:
         result = await db.execute(
             select(McpConnector).where(McpConnector.tenant_id == principal.tenant_id)
         )
@@ -434,7 +434,7 @@ async def create_connector(body: ConnectorRequest, principal: Principal = Depend
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
-    async with SessionFactory() as db:
+    async with tenant_db(principal) as db:
         exists = await db.execute(
             select(McpConnector).where(
                 McpConnector.tenant_id == principal.tenant_id, McpConnector.name == body.name
@@ -463,7 +463,7 @@ async def toggle_connector(
     connector_id: str, body: ConnectorToggle, principal: Principal = Depends(auth)
 ):
     require_role(principal, "tenant_admin", "platform_admin")
-    async with SessionFactory() as db:
+    async with tenant_db(principal) as db:
         result = await db.execute(
             select(McpConnector).where(
                 McpConnector.id == connector_id, McpConnector.tenant_id == principal.tenant_id
@@ -484,7 +484,7 @@ async def toggle_connector(
 
 @app.get("/api/mcp/connectors")
 async def my_connectors(principal: Principal = Depends(auth)):
-    async with SessionFactory() as db:
+    async with tenant_db(principal) as db:
         result = await db.execute(
             select(McpConnector).where(
                 McpConnector.tenant_id == principal.tenant_id, McpConnector.enabled.is_(True)
@@ -507,7 +507,7 @@ async def my_connectors(principal: Principal = Depends(auth)):
 
 @app.post("/api/mcp/connectors/{connector_id}/authorize")
 async def authorize_connector(connector_id: str, principal: Principal = Depends(auth)):
-    async with SessionFactory() as db:
+    async with tenant_db(principal) as db:
         result = await db.execute(
             select(McpConnector).where(
                 McpConnector.id == connector_id, McpConnector.tenant_id == principal.tenant_id,
@@ -541,7 +541,8 @@ async def oauth_callback(code: str, state: str):
 
     tenant_id = payload["tenant_id"]
     user_id = payload["user_id"]
-    async with SessionFactory() as db:
+    principal = Principal(tenant_id, user_id, "member")
+    async with tenant_db(principal) as db:
         result = await db.execute(
             select(McpConnector).where(
                 McpConnector.id == payload["connector_id"],
@@ -584,7 +585,7 @@ async def oauth_callback(code: str, state: str):
 
 @app.post("/api/mcp/connectors/{connector_id}/disconnect")
 async def disconnect_connector(connector_id: str, principal: Principal = Depends(auth)):
-    async with SessionFactory() as db:
+    async with tenant_db(principal) as db:
         result = await db.execute(
             select(McpGrant).where(
                 McpGrant.connector_id == connector_id,

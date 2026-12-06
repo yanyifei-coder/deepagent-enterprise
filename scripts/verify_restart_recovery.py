@@ -23,7 +23,7 @@ from langchain_core.outputs import ChatGeneration, ChatResult
 
 from agent_harness import harness, sandbox, service
 from agent_harness.context import Principal
-from agent_harness.db import ApprovalRow, SessionFactory, SessionRow
+from agent_harness.db import ApprovalRow, SessionRow, tenant_db
 from agent_harness.mcp import connector_tools  # noqa: F401 - keeps imports honest
 
 STATE_FILE = Path("data/restart-check.json")
@@ -67,10 +67,11 @@ def patch_harness(final_reply: str | None) -> None:
 
 
 async def ensure_tables() -> None:
-    from agent_harness.db import Base, engine
+    from agent_harness.db import Base, apply_rls, engine
 
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+    await apply_rls()
 
 
 async def phase1() -> None:
@@ -81,7 +82,7 @@ async def phase1() -> None:
     patch_harness(final_reply=None)
 
     principal = Principal("t-restart", "alice", "member")
-    async with SessionFactory() as db:
+    async with tenant_db(principal) as db:
         session = SessionRow(tenant_id="t-restart", user_id="alice", title="restart check")
         db.add(session)
         await db.commit()
@@ -111,7 +112,7 @@ async def phase2() -> None:
     snapshot = await agent.aget_state(config)
     assert snapshot.values.get("messages"), "thread state was not recoverable"
 
-    async with SessionFactory() as db:
+    async with tenant_db(principal) as db:
         approval = await db.get(ApprovalRow, state["approval_id"])
         assert approval is not None and approval.status == "pending"
         result = await service.decide(db, approval, principal, "approve")
