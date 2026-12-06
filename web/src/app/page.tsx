@@ -13,18 +13,35 @@ import { api, clearToken, getToken, setToken, type Principal } from "@/lib/api";
 export default function Home() {
   const [principal, setPrincipal] = useState<Principal | null>(null);
   const [ready, setReady] = useState(false);
+  const [authMode, setAuthMode] = useState<{ mode: string; sso_enabled: boolean } | null>(null);
   const [form, setForm] = useState({ tenant_id: "tenant-a", user_id: "alice", role: "member" });
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (!getToken()) {
-      setReady(true);
-      return;
-    }
-    void api.me()
-      .then(setPrincipal)
-      .catch(() => clearToken())
-      .finally(() => setReady(true));
+    const params = new URLSearchParams(window.location.search);
+    const loginCode = params.get("login_code");
+    const boot = async () => {
+      try {
+        const config = await api.authConfig();
+        setAuthMode(config);
+        if (loginCode) {
+          const result = await api.completeOidc(loginCode);
+          setToken(result.token);
+          setPrincipal(result.principal);
+          window.history.replaceState(null, "", window.location.pathname);
+          return;
+        }
+        if (getToken()) {
+          setPrincipal(await api.me());
+        }
+      } catch (err) {
+        clearToken();
+        setError(String(err));
+      } finally {
+        setReady(true);
+      }
+    };
+    void boot();
   }, []);
 
   const login = async () => {
@@ -38,6 +55,10 @@ export default function Home() {
     }
   };
 
+  const ssoLogin = () => {
+    window.location.href = "/api/auth/oidc/login";
+  };
+
   if (!ready) return <main className="p-8 text-sm text-muted-foreground">加载中…</main>;
 
   if (!principal) {
@@ -48,32 +69,44 @@ export default function Home() {
             <CardTitle>登录 Agent Harness</CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="space-y-1">
-              <Label htmlFor="tenant">租户 ID</Label>
-              <Input id="tenant" value={form.tenant_id}
-                onChange={(e) => setForm({ ...form, tenant_id: e.target.value })} />
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor="user">用户 ID</Label>
-              <Input id="user" value={form.user_id}
-                onChange={(e) => setForm({ ...form, user_id: e.target.value })} />
-            </div>
-            <div className="space-y-1">
-              <Label htmlFor="role">角色</Label>
-              <select
-                id="role"
-                className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm"
-                value={form.role}
-                onChange={(e) => setForm({ ...form, role: e.target.value })}
-              >
-                <option value="member">member</option>
-                <option value="tenant_admin">tenant_admin</option>
-                <option value="auditor">auditor</option>
-              </select>
-            </div>
+            {authMode?.sso_enabled && (
+              <Button className="w-full" onClick={ssoLogin}>
+                企业 SSO 登录
+              </Button>
+            )}
+            {authMode?.sso_enabled && authMode.mode === "oidc" && (
+              <p className="text-xs text-muted-foreground">账号由企业管理员预先开通，未开通请联系管理员。</p>
+            )}
+            {authMode?.mode === "dev" && (
+              <>
+                <div className="space-y-1">
+                  <Label htmlFor="tenant">租户 ID</Label>
+                  <Input id="tenant" value={form.tenant_id}
+                    onChange={(e) => setForm({ ...form, tenant_id: e.target.value })} />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="user">用户 ID</Label>
+                  <Input id="user" value={form.user_id}
+                    onChange={(e) => setForm({ ...form, user_id: e.target.value })} />
+                </div>
+                <div className="space-y-1">
+                  <Label htmlFor="role">角色</Label>
+                  <select
+                    id="role"
+                    className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 text-sm"
+                    value={form.role}
+                    onChange={(e) => setForm({ ...form, role: e.target.value })}
+                  >
+                    <option value="member">member</option>
+                    <option value="tenant_admin">tenant_admin</option>
+                    <option value="auditor">auditor</option>
+                  </select>
+                </div>
+                <Button className="w-full" onClick={() => void login()}>登录</Button>
+                <p className="text-xs text-muted-foreground">开发态登录；生产环境使用企业 SSO。</p>
+              </>
+            )}
             {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
-            <Button className="w-full" onClick={() => void login()}>登录</Button>
-            <p className="text-xs text-muted-foreground">开发态登录；生产环境将换成企业 SSO。</p>
           </CardContent>
         </Card>
       </main>

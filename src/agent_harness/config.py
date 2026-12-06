@@ -13,6 +13,15 @@ class Settings(BaseSettings):
     e2b_domain: str | None = None
     mcp_oauth_client_id: str = "harness"
     mcp_oauth_redirect_uri: str = "http://localhost:8000/api/mcp/oauth/callback"
+    auth_mode: str = "dev"  # dev | oidc
+    oidc_issuer: str = ""
+    oidc_client_id: str = ""
+    oidc_client_secret: str = ""
+    oidc_scopes: str = "openid profile email"
+    oidc_tenant_id: str = "tenant-a"
+    oidc_user_claim: str = "preferred_username"
+    oidc_role_claim: str = "groups"
+    oidc_role_mapping: str = "{}"  # JSON: {"<idp group>": "<harness role>"}
 
 
 @lru_cache

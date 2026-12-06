@@ -1,16 +1,11 @@
 """MCP connector helpers: OAuth delegation, token encryption, tool loading."""
 
 import base64
-import binascii
 import hashlib
-import json
-import secrets
-import time
 from contextlib import AsyncExitStack, asynccontextmanager
 from urllib.parse import urlencode, urlparse
 
 import httpx
-from cryptography.fernet import Fernet, InvalidToken
 from fastmcp import Client
 from langchain.mcp import MCPAdapter
 from langchain_core.tools import BaseTool
@@ -20,41 +15,31 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from .config import get_settings
 from .context import Principal
 from .db import McpConnector, McpGrant
-
-
-def _fernet() -> Fernet:
-    key = base64.urlsafe_b64encode(hashlib.sha256(get_settings().auth_secret.encode()).digest())
-    return Fernet(key)
+from .security import decrypt_json, decrypt_secret, encrypt_json, encrypt_secret
 
 
 def encrypt_token(token: str) -> str:
-    return _fernet().encrypt(token.encode()).decode()
+    return encrypt_secret(token)
 
 
 def decrypt_token(token: str) -> str:
-    return _fernet().decrypt(token.encode()).decode()
+    return decrypt_secret(token)
 
 
 def make_state(principal: Principal, connector_id: str, verifier: str, ttl: int = 600) -> str:
-    payload = {
+    return encrypt_json({
         "tenant_id": principal.tenant_id,
         "user_id": principal.user_id,
         "connector_id": connector_id,
         "verifier": verifier,
-        "exp": int(time.time()) + ttl,
-        "nonce": secrets.token_hex(16),
-    }
-    return base64.urlsafe_b64encode(_fernet().encrypt(json.dumps(payload).encode())).decode()
+    }, ttl_seconds=ttl)
 
 
 def read_state(state: str) -> dict:
     try:
-        payload = json.loads(_fernet().decrypt(base64.urlsafe_b64decode(state)).decode())
-    except (InvalidToken, ValueError, binascii.Error, UnicodeDecodeError) as exc:
+        return decrypt_json(state)
+    except ValueError as exc:
         raise ValueError("invalid oauth state") from exc
-    if payload.get("exp", 0) < time.time():
-        raise ValueError("oauth state expired")
-    return payload
 
 
 def pkce_challenge(verifier: str) -> str:

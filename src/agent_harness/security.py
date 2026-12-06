@@ -1,9 +1,12 @@
 import base64
+import binascii
 import hashlib
 import hmac
 import json
+import secrets
 import time
 
+from cryptography.fernet import Fernet, InvalidToken
 from fastapi import Header, HTTPException
 
 from .config import get_settings
@@ -12,6 +15,34 @@ from .context import Principal
 
 def _b64(data: bytes) -> str:
     return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+
+def _secret_box() -> Fernet:
+    key = base64.urlsafe_b64encode(hashlib.sha256(get_settings().auth_secret.encode()).digest())
+    return Fernet(key)
+
+
+def encrypt_secret(secret: str) -> str:
+    return _secret_box().encrypt(secret.encode()).decode()
+
+
+def decrypt_secret(secret: str) -> str:
+    return _secret_box().decrypt(secret.encode()).decode()
+
+
+def encrypt_json(payload: dict, ttl_seconds: int = 600) -> str:
+    payload = {**payload, "exp": int(time.time()) + ttl_seconds, "nonce": secrets.token_hex(16)}
+    return _secret_box().encrypt(json.dumps(payload).encode()).decode()
+
+
+def decrypt_json(token: str) -> dict:
+    try:
+        payload = json.loads(_secret_box().decrypt(token.encode()).decode())
+    except (InvalidToken, ValueError, binascii.Error, UnicodeDecodeError) as exc:
+        raise ValueError("invalid signed payload") from exc
+    if payload.get("exp", 0) < time.time():
+        raise ValueError("signed payload expired")
+    return payload
 
 
 def _unb64(data: str) -> bytes:

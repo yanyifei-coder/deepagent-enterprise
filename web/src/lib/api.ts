@@ -84,6 +84,12 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 }
 
 export const api = {
+  authConfig: () => request<{ mode: string; sso_enabled: boolean }>("/api/auth/config"),
+  completeOidc: (loginCode: string) =>
+    request<{ token: string; principal: Principal }>("/api/auth/oidc/complete", {
+      method: "POST",
+      body: JSON.stringify({ login_code: loginCode }),
+    }),
   login: (tenantId: string, userId: string, role: string) =>
     request<{ token: string; principal: Principal }>("/api/auth/dev-login", {
       method: "POST",

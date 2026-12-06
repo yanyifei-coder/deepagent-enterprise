@@ -1,21 +1,26 @@
 import hashlib
 import json
+import logging
 import re
 import secrets
 from datetime import UTC, datetime, timedelta
+from urllib.parse import urlencode
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
-from fastapi.responses import StreamingResponse
+from fastapi.responses import RedirectResponse, StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import select
 
 from . import mcp as mcp_helpers
+from . import oidc as oidc_helpers
+from .config import get_settings
 from .context import Principal, set_principal
 from .db import (
     ApprovalRow,
     McpConnector,
     McpGrant,
     MemberRow,
+    SessionFactory,
     SessionRow,
     SkillFile,
     SkillPackage,
@@ -88,6 +93,9 @@ def _sse(event: str, data: dict) -> str:
     return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
 
 
+logger = logging.getLogger(__name__)
+
+
 app = FastAPI(title="Agent Harness M0", lifespan=lifespan)
 
 
@@ -98,7 +106,9 @@ async def health():
 
 @app.post("/api/auth/dev-login")
 async def dev_login(body: DevLogin):
-    """Development-only token issuance. M1 replaces this with OIDC/SAML."""
+    """Development-only token issuance. Disable via AUTH_MODE=oidc."""
+    if get_settings().auth_mode != "dev":
+        raise HTTPException(status_code=403, detail="dev login is disabled")
     principal = Principal(body.tenant_id, body.user_id, body.role)
     async with tenant_db(principal) as db:
         await add_audit(
@@ -111,6 +121,81 @@ async def dev_login(body: DevLogin):
 @app.get("/api/me")
 async def me(principal: Principal = Depends(auth)):
     return principal.__dict__
+
+
+@app.get("/api/auth/config")
+async def auth_config():
+    settings = get_settings()
+    return {"mode": settings.auth_mode, "sso_enabled": oidc_helpers.enabled()}
+
+
+@app.get("/api/auth/oidc/login")
+async def oidc_login():
+    if not oidc_helpers.enabled():
+        raise HTTPException(status_code=400, detail="oidc login is disabled")
+    settings = get_settings()
+    endpoints = await oidc_helpers.discover_endpoints(settings.oidc_issuer)
+    nonce = secrets.token_urlsafe(16)
+    verifier = oidc_helpers.pkce_verifier()
+    state = oidc_helpers.make_login_state(nonce, verifier)
+    url = oidc_helpers.authorization_url(endpoints, state, nonce, verifier)
+    return RedirectResponse(url, status_code=302)
+
+
+@app.get("/api/auth/oidc/callback")
+async def oidc_callback(code: str, state: str):
+    try:
+        payload = oidc_helpers.read_login_state(state)
+        endpoints = await oidc_helpers.discover_endpoints(get_settings().oidc_issuer)
+        tokens = await oidc_helpers.exchange_code(endpoints, code, payload["verifier"])
+        claims = await oidc_helpers.validate_id_token(
+            tokens["id_token"], endpoints, payload["nonce"]
+        )
+        principal = oidc_helpers.map_principal(claims)
+    except ValueError as exc:
+        await _audit_login_failure(str(exc))
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    async with tenant_db(principal) as db:
+        try:
+            await oidc_helpers.require_provisioned(principal, db)
+        except PermissionError as exc:
+            await add_audit(
+                db, tenant_id=principal.tenant_id, user_id=principal.user_id,
+                event_type="auth.login.rejected", payload={"reason": str(exc)},
+            )
+            raise HTTPException(status_code=403, detail=str(exc)) from exc
+        login_code = oidc_helpers.make_login_code(issue_token(principal))
+        await add_audit(
+            db, tenant_id=principal.tenant_id, user_id=principal.user_id,
+            event_type="auth.login", payload={"mode": "oidc"},
+        )
+    return RedirectResponse(f"/?{urlencode({'login_code': login_code})}", status_code=302)
+
+
+async def _audit_login_failure(reason: str) -> None:
+    try:
+        async with SessionFactory() as db:
+            await add_audit(
+                db, tenant_id=get_settings().oidc_tenant_id, user_id="unknown",
+                event_type="auth.login.failed", payload={"reason": reason},
+            )
+    except Exception:
+        logger.warning("failed to persist oidc login failure audit", exc_info=True)
+
+
+class LoginCodeRequest(BaseModel):
+    login_code: str
+
+
+@app.post("/api/auth/oidc/complete")
+async def oidc_complete(body: LoginCodeRequest):
+    try:
+        payload = oidc_helpers.read_login_code(body.login_code)
+        principal = verify_token(payload["token"])
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return {"token": payload["token"], "principal": principal.__dict__}
 
 
 @app.post("/api/sessions", status_code=201)

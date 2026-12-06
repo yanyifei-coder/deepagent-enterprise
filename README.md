@@ -16,8 +16,9 @@
 - M1-3：Next.js + shadcn/ui 前端工作台与管理后台（会话、SSE 对话、审批、连接器、Skills、成员、审计）。
 - M1-4：持久 checkpointer——`DATABASE_URL` 指向 Postgres 时自动切换 `AsyncPostgresSaver`，审批可跨进程恢复（已用两阶段脚本在独立进程间实测）；SQLite 保持内存回退。
 - M1-5：Postgres RLS——业务表 FORCE 行级安全，事务开始注入租户并降权到非超管角色，跨租户查询有专项断言。
+- M1-6：OIDC 企业登录——授权码 + PKCE + JWKS 验签，claims 映射租户/角色，`AUTH_MODE=dev|oidc` 切换。
 
-OIDC/SCIM 仍在后续阶段。
+SCIM 用户同步、SaaS 每租户 IdP 配置仍在后续阶段。
 
 ## 运行
 

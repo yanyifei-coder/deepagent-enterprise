@@ -142,7 +142,8 @@ deepagents 仍是 0.x，存在破坏性变更风险。依赖版本由 `uv.lock` 
 | M1-3（已完成） | Next.js + shadcn/ui 工作台：登录、会话、SSE 对话、审批面板、连接器/Skills/成员/审计管理页 |
 | M1-4（已完成） | 持久 checkpointer：DATABASE_URL 指向 Postgres 时自动切换 AsyncPostgresSaver，SQLite 保持内存回退；已在真实 Postgres 上跑通全量测试 |
 | M1-5（已完成） | Postgres RLS：业务表 FORCE 行级安全，事务开始注入 `app.tenant_id` 并降权到 `harness_app` 角色，越权查询有专项断言 |
-| M1（剩余） | OIDC/SCIM |
+| M1-6（已完成） | OIDC 登录（授权码 + PKCE + JWKS 验签）：AUTH_MODE 开关、claims 映射角色、未注册用户拒绝、一次性登录码换会话令牌；假 IdP 测试覆盖 |
+| M1（剩余） | SCIM 用户同步、SaaS 每租户 IdP 配置 |
 | M2 | 预热池与快照恢复、异步长任务、Event Streaming v3、`FilesystemPermission` 声明式权限、Todo 规划、评测体系与成本看板 |
 | M3 | 私有化 Helm、KMS/BYOK、SIEM 导出、专属节点池 |
 

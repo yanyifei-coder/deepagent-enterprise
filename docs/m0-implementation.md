@@ -1,4 +1,4 @@
-# M0、M1-1、M1-2、M1-3、M1-4 与 M1-5 实现说明
+# M0、M1-1 至 M1-6 实现说明
 
 > 本文只描述当前仓库里已经实现的内容。目标架构见 [设计文档](design.md)。
 
@@ -22,6 +22,7 @@
 | `src/agent_harness/db.py` | SQLAlchemy 模型、审计/会话工具函数、同步会话工厂 |
 | `src/agent_harness/skills.py` | 租户级只读 Skills 后端（实现 deepagents 后端协议） |
 | `src/agent_harness/mcp.py` | OAuth 发现/PKCE、令牌加解密、远程 MCP 工具加载与前缀 |
+| `src/agent_harness/oidc.py` | OIDC 发现/PKCE/JWKS 验签、claims 映射、开通校验 |
 | `src/agent_harness/security.py` | 开发态 HMAC 令牌签发与校验 |
 | `src/agent_harness/context.py` | 租户上下文 `contextvar` |
 | `src/agent_harness/config.py` | 环境变量配置 |
@@ -60,6 +61,10 @@
 | POST | `/api/mcp/connectors/{id}/authorize` | 生成带 PKCE 的 OAuth 授权 URL |
 | GET | `/api/mcp/oauth/callback` | OAuth 回调，换取并加密存储令牌 |
 | POST | `/api/mcp/connectors/{id}/disconnect` | 撤销当前用户的授权 |
+| GET | `/api/auth/config` | 登录方式配置（`AUTH_MODE` 与 SSO 是否启用） |
+| GET | `/api/auth/oidc/login` | 发起 OIDC 登录（302 到 IdP，PKCE + state + nonce） |
+| GET | `/api/auth/oidc/callback` | OIDC 回调：换令牌、JWKS 验签、映射并校验开通状态 |
+| POST | `/api/auth/oidc/complete` | 前端用一次性登录码换取会话令牌 |
 
 SSE 事件：`run.started`、`tool.executed`、`approval.requested`、`run.completed`、`error`。事件粒度是工具调用与运行状态，不是逐 token 输出。
 
@@ -217,3 +222,12 @@ SANDBOX_MODE=e2b E2B_DOMAIN=http://your-linux-host:3000 uv run uvicorn agent_har
 - 应用代码统一走 `tenant_db(principal)`，会话把 `tenant_id` 写入 `session.info`；`StreamingResponse` 任务中丢失的 contextvar 不再影响隔离。
 - 旁路：策略保留 `app.bypass_rls = 'on'` 例外，目前仅测试清理可用；清理脚本以超级用户身份运行本身就不受 RLS 限制。
 - 验证：`tests/test_m1_rls.py` 用 `tenant_admin` 身份跨租户查询（带与不带条件）都返回空；Postgres 全量 `12 passed`，SQLite `11 passed` + 1 skipped；重启恢复脚本在 RLS 生效下复跑通过。
+
+## 14. M1-6 OIDC 登录
+
+- `AUTH_MODE=dev|oidc`：`dev` 保留开发态登录（本地/测试默认）；`oidc` 下 `/api/auth/dev-login` 直接 403。
+- 流程：`GET /api/auth/oidc/login`（302 到 IdP，PKCE S256 + state + nonce）→ IdP 回调 `/api/auth/oidc/callback`（换令牌、RS256 JWKS 验签、iss/aud/exp/nonce 校验）→ 生成 60 秒一次性登录码 302 回前端 → `POST /api/auth/oidc/complete` 换取会话令牌。
+- 映射：`oidc_tenant_id`（私有化单租户）固定租户；`oidc_user_claim`（默认 `preferred_username`）取用户；`oidc_role_mapping` JSON 把 IdP 组映射为 harness 角色，按 `member < auditor < project_admin < tenant_admin` 取最高。
+- 未注册用户默认 403 并写审计 `auth.login.rejected`；成员仍由管理员在 `members` 表维护。SCIM 自动开通是后续阶段。
+- 安全细节：仅接受 RS256；签名/iss/aud/exp/nonce 任一失败返回 400 且记 `auth.login.failed`；state 与登录码均为 Fernet 加密负载（`AUTH_SECRET` 派生密钥），60 秒过期。
+- 测试：`tests/test_m1_oidc.py` 用自签 RSA 密钥对构造假 IdP，覆盖完整闭环、组映射到 `tenant_admin`、未开通 403、换钥篡改 400、过期 400、oidc 模式下 dev-login 403、`/api/auth/config`。
