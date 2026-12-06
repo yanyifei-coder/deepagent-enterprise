@@ -35,7 +35,7 @@
 | GPU | 无需求，E2B 仅 CPU 不构成冲突 |
 | 访问方式 | 纯 Web 端，客户端不执行任何代码 |
 | 执行位置 | 脚本只在服务端沙箱运行，Harness 本地不执行 |
-| Skills | 存数据库、按租户隔离，M1 |
+| Skills | 存数据库、按租户隔离；M1-1 已实现数据库后端与管理 API |
 | 管理后台 | 必做，M1 |
 | MCP OAuth | 平台只作为客户端连接外部 MCP 服务器；授权按用户委托；M1 |
 | 前端 | React + shadcn/ui（基于 Tailwind），用户工作台和管理后台共用；M1 |
@@ -133,7 +133,8 @@ deepagents 仍是 0.x，存在破坏性变更风险。依赖版本由 `uv.lock` 
 | 阶段 | 内容 |
 | --- | --- |
 | M0（已完成） | 租户上下文、会话 API、服务端沙箱执行、命令策略、审批中断、审计落库、SSE、mock 沙箱与 E2B 适配层 |
-| M1 | 管理后台、OIDC/SCIM、Postgres RLS 与持久 checkpointer、Skills 数据库后端、MCP 连接器与 OAuth、React + shadcn/ui 工作台 |
+| M1-1（已完成） | 管理后台基础 API（成员/角色、Skills 登记与发布审核）、Skills 数据库只读后端与 Agent 接入 |
+| M1（剩余） | OIDC/SCIM、Postgres RLS 与持久 checkpointer、MCP 连接器与 OAuth、React + shadcn/ui 工作台 |
 | M2 | 预热池与快照恢复、异步长任务、策略编辑、成本看板、评测体系 |
 | M3 | 私有化 Helm、KMS/BYOK、SIEM 导出、专属节点池 |
 

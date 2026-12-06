@@ -1,4 +1,7 @@
+import hashlib
 import json
+import re
+from datetime import UTC, datetime
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import StreamingResponse
@@ -8,8 +11,11 @@ from sqlalchemy import select
 from .context import Principal, set_principal
 from .db import (
     ApprovalRow,
+    MemberRow,
     SessionFactory,
     SessionRow,
+    SkillFile,
+    SkillPackage,
     add_audit,
     lifespan,
     list_audit,
@@ -47,6 +53,18 @@ class RunRequest(BaseModel):
 
 class DecisionRequest(BaseModel):
     decision: str
+
+
+class MemberRequest(BaseModel):
+    user_id: str
+    role: str
+
+
+class SkillRequest(BaseModel):
+    name: str
+    description: str = ""
+    visibility: str = "tenant"
+    files: dict[str, str]
 
 
 def _sse(event: str, data: dict) -> str:
@@ -204,3 +222,164 @@ async def admin_audit(
             }
             for e in events
         ]
+
+
+def _skill_hash(files: dict[str, str]) -> str:
+    payload = json.dumps(files, sort_keys=True, ensure_ascii=False).encode()
+    return hashlib.sha256(payload).hexdigest()
+
+
+async def _get_skill(db, tenant_id: str, package_id: str) -> SkillPackage:
+    package = await db.execute(
+        select(SkillPackage).where(
+            SkillPackage.id == package_id, SkillPackage.tenant_id == tenant_id
+        )
+    )
+    result = package.scalar_one_or_none()
+    if result is None:
+        raise HTTPException(status_code=404, detail="skill package not found")
+    return result
+
+
+@app.get("/api/admin/members")
+async def list_members(principal: Principal = Depends(auth)):
+    require_role(principal, "tenant_admin", "platform_admin", "auditor")
+    async with SessionFactory() as db:
+        result = await db.execute(
+            select(MemberRow).where(MemberRow.tenant_id == principal.tenant_id)
+        )
+        return [
+            {"user_id": m.user_id, "role": m.role, "created_at": m.created_at.isoformat()}
+            for m in result.scalars()
+        ]
+
+
+@app.post("/api/admin/members")
+async def upsert_member(body: MemberRequest, principal: Principal = Depends(auth)):
+    require_role(principal, "tenant_admin", "platform_admin")
+    allowed = {"member", "project_admin", "tenant_admin", "auditor"}
+    if body.role not in allowed:
+        raise HTTPException(status_code=400, detail="unsupported role")
+    async with SessionFactory() as db:
+        result = await db.execute(
+            select(MemberRow).where(
+                MemberRow.tenant_id == principal.tenant_id, MemberRow.user_id == body.user_id
+            )
+        )
+        member = result.scalar_one_or_none()
+        if member is None:
+            db.add(MemberRow(
+                tenant_id=principal.tenant_id, user_id=body.user_id, role=body.role
+            ))
+        else:
+            member.role = body.role
+        await db.commit()
+        await add_audit(
+            db, tenant_id=principal.tenant_id, user_id=principal.user_id,
+            event_type="admin.member.upsert",
+            payload={"target_user": body.user_id, "role": body.role},
+        )
+    return {"user_id": body.user_id, "role": body.role}
+
+
+@app.get("/api/admin/skills")
+async def list_skills(principal: Principal = Depends(auth)):
+    require_role(principal, "tenant_admin", "platform_admin", "auditor")
+    async with SessionFactory() as db:
+        result = await db.execute(
+            select(SkillPackage).where(SkillPackage.tenant_id == principal.tenant_id)
+        )
+        return [
+            {
+                "id": p.id, "name": p.name, "description": p.description,
+                "visibility": p.visibility, "status": p.status, "version": p.version,
+            }
+            for p in result.scalars()
+        ]
+
+
+@app.post("/api/admin/skills", status_code=201)
+async def create_skill(body: SkillRequest, principal: Principal = Depends(auth)):
+    require_role(principal, "tenant_admin", "platform_admin")
+    if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", body.name):
+        raise HTTPException(status_code=400, detail="invalid skill name")
+    if "SKILL.md" not in body.files:
+        raise HTTPException(status_code=400, detail="SKILL.md is required")
+    async with SessionFactory() as db:
+        exists = await db.execute(
+            select(SkillPackage).where(
+                SkillPackage.tenant_id == principal.tenant_id, SkillPackage.name == body.name
+            )
+        )
+        if exists.scalar_one_or_none():
+            raise HTTPException(status_code=409, detail="skill name already exists")
+        package = SkillPackage(
+            tenant_id=principal.tenant_id, name=body.name,
+            description=body.description, visibility=body.visibility,
+            status="draft", content_hash=_skill_hash(body.files),
+        )
+        db.add(package)
+        await db.flush()
+        for path, content in body.files.items():
+            db.add(SkillFile(package_id=package.id, path=path, content=content))
+        await db.commit()
+        await add_audit(
+            db, tenant_id=principal.tenant_id, user_id=principal.user_id,
+            event_type="admin.skill.created",
+            payload={"package_id": package.id, "name": body.name},
+        )
+    return {"id": package.id, "name": package.name, "status": package.status}
+
+
+@app.get("/api/admin/skills/{package_id}")
+async def get_skill(package_id: str, principal: Principal = Depends(auth)):
+    require_role(principal, "tenant_admin", "platform_admin", "auditor")
+    async with SessionFactory() as db:
+        package = await _get_skill(db, principal.tenant_id, package_id)
+        files = await db.execute(
+            select(SkillFile).where(SkillFile.package_id == package.id)
+        )
+        return {
+            "id": package.id, "name": package.name, "description": package.description,
+            "visibility": package.visibility, "status": package.status,
+            "version": package.version, "content_hash": package.content_hash,
+            "files": {f.path: f.content for f in files.scalars()},
+        }
+
+
+async def _set_skill_status(
+    package_id: str, status: str, principal: Principal
+) -> dict:
+    async with SessionFactory() as db:
+        package = await _get_skill(db, principal.tenant_id, package_id)
+        if status == "published":
+            files = await db.execute(
+                select(SkillFile).where(SkillFile.package_id == package.id)
+            )
+            contents = {f.path: f.content for f in files.scalars()}
+            if "SKILL.md" not in contents:
+                raise HTTPException(status_code=400, detail="SKILL.md is required")
+            package.content_hash = _skill_hash(contents)
+            if package.status == "published":
+                package.version += 1
+        package.status = status
+        package.updated_at = datetime.now(UTC)
+        await db.commit()
+        await add_audit(
+            db, tenant_id=principal.tenant_id, user_id=principal.user_id,
+            event_type="admin.skill.status",
+            payload={"package_id": package.id, "status": status, "version": package.version},
+        )
+        return {"id": package.id, "status": package.status, "version": package.version}
+
+
+@app.post("/api/admin/skills/{package_id}/publish")
+async def publish_skill(package_id: str, principal: Principal = Depends(auth)):
+    require_role(principal, "tenant_admin", "platform_admin")
+    return await _set_skill_status(package_id, "published", principal)
+
+
+@app.post("/api/admin/skills/{package_id}/unpublish")
+async def unpublish_skill(package_id: str, principal: Principal = Depends(auth)):
+    require_role(principal, "tenant_admin", "platform_admin")
+    return await _set_skill_status(package_id, "draft", principal)

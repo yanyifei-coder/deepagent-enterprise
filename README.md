@@ -5,7 +5,11 @@
 ## 文档
 
 - [设计文档](docs/design.md)：目标架构、竞品基线、多租户、沙箱、Skills、MCP OAuth、管理后台、路线图。
-- [M0 实现说明](docs/m0-implementation.md)：已实现范围、API、数据模型、验证结果与已知边界。
+- [M0 与 M1-1 实现说明](docs/m0-implementation.md)：已实现范围、API、数据模型、验证结果与已知边界。
+
+## M1-1 进展
+
+已加入管理后台基础 API（`/api/admin/members`、`/api/admin/skills`）和按租户隔离的数据库 Skills 后端；Agent 只能读取已发布的 Skill。前端界面、OIDC/SCIM、Postgres RLS 与持久 checkpointer、MCP OAuth 仍在后续阶段。
 
 ## 运行
 
@@ -38,7 +42,7 @@ docker compose up --build
 
 - 租户隔离靠应用层的 `tenant_id` 过滤，M1 会增加 Postgres RLS 作为第二道防线。
 - Checkpointer 是进程内的 `InMemorySaver`，多 worker 或重启前必须换成 Postgres checkpointer。
-- 尚未包含管理后台、MCP OAuth、Skills 数据库后端（M1）和真正的 E2B 沙箱（需要带 KVM 的 Linux 主机）。
+- 管理后台目前只有 API；MCP OAuth、前端界面和真正的 E2B 沙箱（需要带 KVM 的 Linux 主机）尚未实现。
 
 使用自托管 E2B 时：
 

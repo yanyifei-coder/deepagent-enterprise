@@ -1,4 +1,4 @@
-# M0 实现说明
+# M0 与 M1-1 实现说明
 
 > 本文只描述当前仓库里已经实现的内容。目标架构见 [设计文档](design.md)。
 
@@ -13,17 +13,19 @@
 
 | 路径 | 职责 |
 | --- | --- |
-| `src/agent_harness/app.py` | FastAPI 路由、SSE 事件、管理员角色校验 |
+| `src/agent_harness/app.py` | FastAPI 路由、SSE 事件、管理员角色校验、成员与 Skills 管理 API |
 | `src/agent_harness/service.py` | 运行 Agent、处理中断、恢复审批、写审计 |
 | `src/agent_harness/harness.py` | deepagents Agent 工厂、模型与 checkpointer 装配 |
 | `src/agent_harness/middleware.py` | 工具调用层的策略拦截与审批中断 |
 | `src/agent_harness/policies.py` | 需审批/直接拒绝的命令规则 |
 | `src/agent_harness/sandbox.py` | mock 沙箱、E2B 适配器、后端工厂 |
-| `src/agent_harness/db.py` | SQLAlchemy 模型、审计/会话工具函数 |
+| `src/agent_harness/db.py` | SQLAlchemy 模型、审计/会话工具函数、同步会话工厂 |
+| `src/agent_harness/skills.py` | 租户级只读 Skills 后端（实现 deepagents 后端协议） |
 | `src/agent_harness/security.py` | 开发态 HMAC 令牌签发与校验 |
 | `src/agent_harness/context.py` | 租户上下文 `contextvar` |
 | `src/agent_harness/config.py` | 环境变量配置 |
-| `tests/test_m0.py` | 端到端测试 |
+| `tests/test_m0.py` | M0 端到端测试 |
+| `tests/test_m1_skills.py` | 成员权限、Skills 发布流程与租户隔离测试 |
 | `docker-compose.yml` / `Dockerfile` | Postgres + API 容器编排 |
 | `README.md` | 快速开始与 M0 边界 |
 
@@ -41,6 +43,11 @@
 | GET | `/api/approvals` | 当前租户待审批命令 |
 | POST | `/api/approvals/{id}/decide` | 审批（`approve` / `reject`）并恢复运行 |
 | GET | `/api/admin/audit` | 租户审计日志，需 `tenant_admin`、`platform_admin` 或 `auditor` |
+| GET / POST | `/api/admin/members` | 成员列表 / 角色设置（写操作需 `tenant_admin` 或 `platform_admin`） |
+| GET / POST | `/api/admin/skills` | Skill 包列表 / 新建（写操作需管理员角色） |
+| GET | `/api/admin/skills/{id}` | Skill 包详情与文件内容 |
+| POST | `/api/admin/skills/{id}/publish` | 发布，版本号递增 |
+| POST | `/api/admin/skills/{id}/unpublish` | 撤回为草稿 |
 
 SSE 事件：`run.started`、`tool.executed`、`approval.requested`、`run.completed`、`error`。事件粒度是工具调用与运行状态，不是逐 token 输出。
 
@@ -51,8 +58,11 @@ SSE 事件：`run.started`、`tool.executed`、`approval.requested`、`run.compl
 | `sessions` | `id`、`tenant_id`、`user_id`、`title`、`created_at` |
 | `audit_events` | `id`、`tenant_id`、`user_id`、`session_id`、`event_type`、`payload`(JSON)、`created_at` |
 | `approvals` | `id`、`tenant_id`、`user_id`、`session_id`、`command`、`status`、`created_at` |
+| `members` | `id`、`tenant_id`、`user_id`、`role`、`created_at`，租户+用户唯一 |
+| `skill_packages` | `id`、`tenant_id`、`name`、`description`、`visibility`、`status`、`version`、`content_hash` |
+| `skill_files` | `id`、`package_id`、`path`、`content`，包+路径唯一 |
 
-审计事件类型：`auth.login`、`session.created`、`run.started`、`tool.call`、`approval.requested`、`approval.decided`、`run.completed`。应用只追加，不提供改写接口。
+审计事件类型：`auth.login`、`session.created`、`run.started`、`tool.call`、`approval.requested`、`approval.decided`、`run.completed`、`admin.member.upsert`、`admin.skill.created`、`admin.skill.status`。应用只追加，不提供改写接口。
 
 ## 5. 执行链路
 
@@ -86,9 +96,9 @@ uv run pytest -q
 uv run ruff check src tests
 ```
 
-2026-12-06 结果：`5 passed`；ruff `All checks passed!`。
+2026-12-06 结果：`8 passed`；ruff `All checks passed!`。
 
-测试项：
+M0 测试项：
 
 1. `test_harness_never_starts_local_subprocess` — 沙箱执行与本地无进程。
 2. `test_dangerous_command_requires_approval_and_is_audited` — 审批、恢复与审计。
@@ -96,7 +106,22 @@ uv run ruff check src tests
 4. `test_admin_route_requires_role` — 管理接口角色校验。
 5. `test_denied_command_is_blocked` — 禁止规则不进入沙箱、不产生审批。
 
-## 7. 已知边界与升级方向
+M1-1 测试项：
+
+6. `test_skill_publish_flow_controls_agent_visibility` — 草稿不可见、发布后 Agent 可读取、撤回后不可见。
+7. `test_skill_backend_is_tenant_scoped_and_read_only` — 跨租户不可见、运行时只读。
+8. `test_member_management_requires_admin_role` — 成员接口角色校验与审计。
+
+## 7. M1-1 增量实现
+
+- `DbSkillBackend` 实现 deepagents 的后端协议，`CompositeBackend` 把 `/skills/` 路由到它；技能源路径为 `/skills/tenant/`，目录结构是 `/tenant/<skill-name>/SKILL.md`。
+- 只有 `status=published` 且 `tenant_id` 匹配的技能对 Agent 可见；写、编辑、删除、上传在运行时一律返回只读错误。
+- Agent 通过 `SkillsMiddleware` 发现技能元数据，通过 `read_file` 读取完整 `SKILL.md`；脚本仍需物化到沙箱只读目录（尚未实现）。
+- 管理 API 支持成员角色设置、Skill 包新建、发布、撤回，所有操作写审计。
+- 身份显式绑定：`StreamingResponse` 在独立任务中运行，请求级 `contextvar` 不会传播，因此 `build_agent(principal)` 把租户/用户显式传给 Skills 后端和策略中间件。
+- SSE 只推送本轮新增的工具结果，避免把同一 thread 的历史工具消息重复发给前端。
+
+## 8. 已知边界与升级方向
 
 | 边界 | 升级方向 |
 | --- | --- |
@@ -105,14 +130,14 @@ uv run ruff check src tests
 | 开发态 HMAC 令牌 | OIDC/SAML + SCIM |
 | mock 沙箱返回固定输出 | 接 E2B Embed 真沙箱 |
 | SSE 是步骤级事件 | 逐 token 流式输出 |
-| 无前端页面、无管理后台 | React + shadcn/ui（M1） |
-| 无 MCP 连接器与 OAuth、无 Skills 数据库后端 | M1 |
+| 无前端页面；管理后台只有 API 没有 UI | React + shadcn/ui（M1 剩余） |
+| 无 MCP 连接器与 OAuth；Skill 脚本未物化到沙箱 | M1 剩余 |
 | 会话列表/接口未按项目分层，无配额和成本看板 | M1/M2 |
 | `docker compose` 编排未在本机实测 | 部署前跑通并补冒烟测试 |
 
-特别说明：最初口头描述的 M0 曾包含“Skills 数据库后端”，实际代码尚未实现，已明确归入 M1，避免文档与代码不一致。
+最初口头描述的 M0 曾包含“Skills 数据库后端”，实际在 M1-1 才实现，文档已按当前代码更新。
 
-## 8. 接入 E2B
+## 9. 接入 E2B
 
 E2B Embed 需要 Linux x86-64/arm64 主机、KVM 与 `/dev/net/tun`、Docker Engine 27+、Compose 2.24+，建议 12 GiB 内存与 20 GiB 磁盘。Windows 开发机不能直接跑。
 

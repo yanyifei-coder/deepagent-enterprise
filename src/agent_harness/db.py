@@ -3,9 +3,17 @@ from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
-from sqlalchemy import JSON, DateTime, String, select
+from sqlalchemy import (
+    JSON,
+    DateTime,
+    String,
+    Text,
+    UniqueConstraint,
+    create_engine,
+    select,
+)
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
-from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
 
 from .config import get_settings
 
@@ -51,6 +59,46 @@ class ApprovalRow(Base):
     )
 
 
+class MemberRow(Base):
+    __tablename__ = "members"
+    __table_args__ = (UniqueConstraint("tenant_id", "user_id", name="uq_member_tenant_user"),)
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid4()))
+    tenant_id: Mapped[str] = mapped_column(String, index=True)
+    user_id: Mapped[str] = mapped_column(String, index=True)
+    role: Mapped[str] = mapped_column(String, default="member", index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
+
+
+class SkillPackage(Base):
+    __tablename__ = "skill_packages"
+    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_skill_tenant_name"),)
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid4()))
+    tenant_id: Mapped[str] = mapped_column(String, index=True)
+    name: Mapped[str] = mapped_column(String, index=True)
+    description: Mapped[str] = mapped_column(String)
+    visibility: Mapped[str] = mapped_column(String, default="tenant")
+    status: Mapped[str] = mapped_column(String, default="draft", index=True)
+    version: Mapped[int] = mapped_column(default=1)
+    content_hash: Mapped[str | None] = mapped_column(String, default=None)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
+
+
+class SkillFile(Base):
+    __tablename__ = "skill_files"
+    __table_args__ = (UniqueConstraint("package_id", "path", name="uq_skill_file_path"),)
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid4()))
+    package_id: Mapped[str] = mapped_column(String, index=True)
+    path: Mapped[str] = mapped_column(String)
+    content: Mapped[str] = mapped_column(Text)
+
+
 def _engine():
     url = get_settings().database_url
     if url.startswith("sqlite+aiosqlite:///./"):
@@ -58,8 +106,15 @@ def _engine():
     return create_async_engine(url, future=True)
 
 
+def _sync_engine():
+    url = get_settings().database_url.replace("sqlite+aiosqlite://", "sqlite://")
+    return create_engine(url, future=True)
+
+
 engine = _engine()
 SessionFactory = async_sessionmaker(engine, expire_on_commit=False)
+sync_engine = _sync_engine()
+SyncSessionFactory = sessionmaker(sync_engine, expire_on_commit=False)
 
 
 @asynccontextmanager
@@ -68,6 +123,7 @@ async def lifespan(_app):
         await conn.run_sync(Base.metadata.create_all)
     yield
     await engine.dispose()
+    sync_engine.dispose()
 
 
 async def add_audit(
