@@ -14,7 +14,7 @@
 - M1-1：管理后台基础 API（成员、Skills）和按租户隔离的数据库 Skills 后端；Agent 只能读取已发布的 Skill。
 - M1-2：MCP 连接器注册表、按用户 OAuth 委托、令牌加密存储、工具名前缀和高危工具审批。
 - M1-3：Next.js + shadcn/ui 前端工作台与管理后台（会话、SSE 对话、审批、连接器、Skills、成员、审计）。
-- M1-4：持久 checkpointer——`DATABASE_URL` 指向 Postgres 时自动切换 `AsyncPostgresSaver`，审批可跨进程恢复；SQLite 保持内存回退。
+- M1-4：持久 checkpointer——`DATABASE_URL` 指向 Postgres 时自动切换 `AsyncPostgresSaver`，审批可跨进程恢复（已用两阶段脚本在独立进程间实测）；SQLite 保持内存回退。
 
 OIDC/SCIM 与 Postgres RLS 仍在后续阶段。
 

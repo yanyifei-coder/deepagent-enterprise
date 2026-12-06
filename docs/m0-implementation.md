@@ -197,3 +197,14 @@ SANDBOX_MODE=e2b E2B_DOMAIN=http://your-linux-host:3000 uv run uvicorn agent_har
 - Windows 开发环境的默认 Proactor 事件循环无法运行 psycopg 异步连接，`db.py` 在导入时切换为 Selector 事件循环；Linux 生产不受影响。
 - 修复：SSE 过滤历史工具输出原来依赖同步 `get_state`，Postgres saver 不支持；改为 `aget_state` 后两个后端行为一致。
 - 验证：一次性 `postgres:16` 容器 + 独立测试库，全量测试 `11 passed`；SQLite 同样 `11 passed`；容器已删除。测试改用 `tests/conftest.py` 统一 client fixture，并按测试清空业务表，保证双后端隔离。
+- 重启恢复专项验证：`scripts/verify_restart_recovery.py` 分两个独立进程执行——阶段 1 触发危险命令进入待审批后退出，阶段 2 用全新进程从 Postgres 恢复线程状态、批准并完成沙箱命令。实测两阶段均通过（`AsyncPostgresSaver` + 独立进程）。运行方式：
+
+  ```bash
+  docker run -d --name harness-pg-smoke -e POSTGRES_USER=harness -e POSTGRES_PASSWORD=harness \
+    -e POSTGRES_DB=harness -p 55432:5432 postgres:16
+  DATABASE_URL="postgresql+psycopg://harness:harness@127.0.0.1:55432/harness" \
+    .venv/Scripts/python scripts/verify_restart_recovery.py phase1
+  DATABASE_URL="postgresql+psycopg://harness:harness@127.0.0.1:55432/harness" \
+    .venv/Scripts/python scripts/verify_restart_recovery.py phase2
+  docker rm -f harness-pg-smoke
+  ```
