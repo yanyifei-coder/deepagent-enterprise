@@ -1,0 +1,31 @@
+services:
+  postgres:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: harness
+      POSTGRES_PASSWORD: harness
+      POSTGRES_DB: harness
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U harness"]
+      interval: 5s
+      retries: 10
+
+  api:
+    build: .
+    environment:
+      DATABASE_URL: postgresql+psycopg://harness:harness@postgres:5432/harness
+      AUTH_SECRET: dev-only-change-me
+      MODEL: openai:gpt-5.5
+      SANDBOX_MODE: ${SANDBOX_MODE:-mock}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      E2B_DOMAIN: ${E2B_DOMAIN:-}
+    ports:
+      - "8000:8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+volumes:
+  pgdata:
