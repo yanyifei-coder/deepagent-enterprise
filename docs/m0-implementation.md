@@ -1,4 +1,4 @@
-# M0、M1-1 与 M1-2 实现说明
+# M0、M1-1、M1-2 与 M1-3 实现说明
 
 > 本文只描述当前仓库里已经实现的内容。目标架构见 [设计文档](design.md)。
 
@@ -29,7 +29,11 @@
 | `tests/test_m1_skills.py` | 成员权限、Skills 发布流程与租户隔离测试 |
 | `tests/test_m1_mcp.py` | MCP 注册表、OAuth 回调、令牌加密、工具前缀与审批测试 |
 | `docker-compose.yml` / `Dockerfile` | Postgres + API 容器编排 |
-| `README.md` | 快速开始与 M0 边界 |
+| `web/src/app/page.tsx` | Next.js 登录入口与工作台/管理后台 Tabs |
+| `web/src/components/workbench.tsx` | 会话列表、SSE 对话、审批面板 |
+| `web/src/components/admin-console.tsx` | 连接器、Skills、成员、审计管理页 |
+| `web/src/lib/api.ts` | API 客户端与 SSE 解析 |
+| `README.md` | 快速开始与已知边界 |
 
 ## 3. API
 
@@ -174,3 +178,14 @@ SANDBOX_MODE=e2b E2B_DOMAIN=http://your-linux-host:3000 uv run uvicorn agent_har
 ```
 
 `E2BSandboxBackend` 采用懒加载方式导入 `e2b`，未安装时给出明确错误。该适配器尚未连接真实 E2B 实例验证，接入后需补一组集成测试（创建、执行命令、暂停恢复、并发创建、回收）。
+
+## 11. M1-3 前端工作台
+
+- 技术栈：Next.js 16 App Router、React、TypeScript、Tailwind 4、shadcn/ui（4.x，基于 Base UI）；未使用 Vite/Ant Design。
+- 运行：`cd web && npm install && npm run dev`；`/api/:path*` 由 Next rewrites 代理到 `http://127.0.0.1:8000`，可用 `API_BASE_URL` 覆盖。
+- 登录：开发态 `POST /api/auth/dev-login`，令牌存浏览器 `localStorage`；启动时用 `/api/me` 恢复身份。
+- 工作台：会话列表与新建、`POST /api/sessions/{id}/runs` 的 SSE 解析（`run.started`/`tool.executed`/`approval.requested`/`run.completed`）、待审批列表与批准/拒绝。
+- 管理页：连接器注册/启停与成员授权入口（OAuth 同意页弹窗）、Skills 新建/发布/撤回、成员角色设置、审计日志表格。
+- 新版 shadcn 的 `DialogTrigger` 使用 `render={<Button .../>}`，不是 Radix 的 `asChild`；`Select.onValueChange` 返回 `string | null`，已做空值兜底。
+- 验证：`npm run build` 通过（Next 16.5.0，Turbopack）；启动后端与 Next 开发服务器后，`/api/health` 直连和经前端代理均返回 `{"status":"ok"}`，首页返回 200。测试服务器已停止。
+- 边界：消息历史只存在浏览器当前页面，刷新后不恢复；OAuth 同意页在弹窗中打开，回调在后端完成；尚未做移动端深度适配与长期会话持久化。

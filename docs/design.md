@@ -38,7 +38,7 @@
 | Skills | 存数据库、按租户隔离；M1-1 已实现数据库后端与管理 API |
 | 管理后台 | 必做，M1 |
 | MCP OAuth | 平台只作为客户端连接外部 MCP 服务器；授权按用户委托；M1 |
-| 前端 | React + shadcn/ui（基于 Tailwind），用户工作台和管理后台共用；M1 |
+| 前端 | Next.js App Router + shadcn/ui（基于 Tailwind），用户工作台和管理后台共用；M1-3 已完成 |
 
 deepagents 仍是 0.x，存在破坏性变更风险。依赖版本由 `uv.lock` 固定，但业务代码必须依赖本项目自己的接口，而非直接依赖 deepagents 的类型。
 
@@ -122,7 +122,7 @@ deepagents 仍是 0.x，存在破坏性变更风险。依赖版本由 `uv.lock` 
 | 审批工作台 | 危险命令、高危 MCP 工具、OAuth 授权 |
 | 审计与合规 | 不可篡改日志、保留策略、导出 SIEM |
 
-后台与业务共用后端服务，走独立管理 API 路由；权限在服务端校验，后台操作本身也写审计日志。前端用 React + shadcn/ui，数据表格配 TanStack Table，表单配 react-hook-form + zod。
+后台与业务共用后端服务，走独立管理 API 路由；权限在服务端校验，后台操作本身也写审计日志。前端用 Next.js App Router + shadcn/ui：新版 shadcn 基于 Base UI，`DialogTrigger` 用 `render` 而非 `asChild`；数据表格用 shadcn Table。
 
 ## 9. 安全模型
 
@@ -139,7 +139,8 @@ deepagents 仍是 0.x，存在破坏性变更风险。依赖版本由 `uv.lock` 
 | M0（已完成） | 租户上下文、会话 API、服务端沙箱执行、命令策略、审批中断、审计落库、SSE、mock 沙箱与 E2B 适配层 |
 | M1-1（已完成） | 管理后台基础 API（成员/角色、Skills 登记与发布审核）、Skills 数据库只读后端与 Agent 接入 |
 | M1-2（已完成） | MCP 连接器注册表、按用户 OAuth 委托、令牌加密存储、工具名前缀与高危工具审批 |
-| M1（剩余） | OIDC/SCIM、Postgres RLS 与持久 checkpointer、React + shadcn/ui 工作台 |
+| M1-3（已完成） | Next.js + shadcn/ui 工作台：登录、会话、SSE 对话、审批面板、连接器/Skills/成员/审计管理页 |
+| M1（剩余） | OIDC/SCIM、Postgres RLS 与持久 checkpointer |
 | M2 | 预热池与快照恢复、异步长任务、Event Streaming v3、`FilesystemPermission` 声明式权限、Todo 规划、评测体系与成本看板 |
 | M3 | 私有化 Helm、KMS/BYOK、SIEM 导出、专属节点池 |
 
