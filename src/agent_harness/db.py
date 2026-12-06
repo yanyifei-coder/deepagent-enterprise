@@ -119,6 +119,7 @@ class McpConnector(Base):
     name: Mapped[str] = mapped_column(String, index=True)
     url: Mapped[str] = mapped_column(String)
     auth_mode: Mapped[str] = mapped_column(String, default="none")
+    client_id_registered: Mapped[str | None] = mapped_column(String, default=None)
     scopes: Mapped[list] = mapped_column(JSON, default=list)
     tool_allowlist: Mapped[list] = mapped_column(JSON, default=list)
     risk_tools: Mapped[list] = mapped_column(JSON, default=list)

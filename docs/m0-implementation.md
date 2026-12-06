@@ -231,3 +231,12 @@ SANDBOX_MODE=e2b E2B_DOMAIN=http://your-linux-host:3000 uv run uvicorn agent_har
 - 未注册用户默认 403 并写审计 `auth.login.rejected`；成员仍由管理员在 `members` 表维护。SCIM 自动开通是后续阶段。
 - 安全细节：仅接受 RS256；签名/iss/aud/exp/nonce 任一失败返回 400 且记 `auth.login.failed`；state 与登录码均为 Fernet 加密负载（`AUTH_SECRET` 派生密钥），60 秒过期。
 - 测试：`tests/test_m1_oidc.py` 用自签 RSA 密钥对构造假 IdP，覆盖完整闭环、组映射到 `tenant_admin`、未开通 403、换钥篡改 400、过期 400、oidc 模式下 dev-login 403、`/api/auth/config`。
+
+## 15. MCP 互操作实测（datawhalechina 之外的真实服务器）
+
+以用户自建的带 OAuth 的 MCP 服务器（FastMCP 4.0.3 + OAuthProxy，Streamable HTTP，`reference/mymcp`）为对象做了互操作实测，并借此补齐了连接器的两个能力：
+
+1. **路径感知的资源元数据发现**：优先请求 `/.well-known/oauth-protected-resource/<url路径>`（FastMCP 4.x 带 `/mcp` 后缀），再回退到 origin 级元数据，再取 RFC 8414 / OIDC 发现；`/mcp` 的 401 会返回 `WWW-Authenticate: Bearer resource_metadata=...`（与规范一致）。
+2. **RFC 7591 动态客户端注册（DCR）**：`MCPAdapter`/FastMCP 生态的服务器普遍要求 DCR；`register_client()` 向 `registration_endpoint` 注册 `redirect_uris`/PKCE 公共客户端，返回的 `client_id` 持久化到 `mcp_connectors.client_id_registered`，授权 URL 与换令牌优先使用该 ID，未提供 DCR 的服务器回退到固定 `MCP_OAUTH_CLIENT_ID`。
+
+实测结果（服务器以假 Gitee 凭证本地运行，端口 8100）：路径感知发现命中、`/register` 成功返回 `client_id`（UUID）、授权 URL 正确携带该 `client_id`、`redirect_uri` 指向我们的回调、401 挑战头符合规范。**未实测**：浏览器同意页 → Gitee 真实登录 → 令牌兑换 → 工具调用，需要用户在 `reference/mymcp/.env` 填入真实 Gitee 应用凭证后按其 README 启动。

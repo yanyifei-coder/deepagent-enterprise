@@ -607,6 +607,11 @@ async def authorize_connector(connector_id: str, principal: Principal = Depends(
         verifier = secrets.token_urlsafe(64)[:128]
         state = mcp_helpers.make_state(principal, connector.id, verifier)
         endpoints = await mcp_helpers.discover_auth_endpoints(connector.url)
+        if endpoints.get("registration_endpoint") and not connector.client_id_registered:
+            connector.client_id_registered = await mcp_helpers.register_client(
+                connector, endpoints
+            )
+            await db.commit()
         url = mcp_helpers.authorization_url(
             connector, endpoints, state, mcp_helpers.pkce_challenge(verifier)
         )

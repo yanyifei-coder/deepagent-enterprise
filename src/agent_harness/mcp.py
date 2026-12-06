@@ -62,24 +62,39 @@ def _origin(url: str) -> str:
 
 
 async def discover_auth_endpoints(url: str) -> dict[str, str]:
-    """Discover OAuth endpoints per MCP spec (RFC 9728 + RFC 8414)."""
+    """Discover OAuth endpoints per MCP spec (RFC 9728 + RFC 8414).
+
+    Tries the path-aware protected-resource metadata first (FastMCP 4.x serves
+    `/.well-known/oauth-protected-resource/mcp` for an `/mcp` endpoint), then
+    the origin-level one, then falls back to origin authorization-server
+    metadata.
+    """
     origin = _origin(url)
+    url_path = urlparse(url).path
     issuer = origin
     async with httpx.AsyncClient(timeout=10) as client:
-        try:
-            response = await client.get(
-                f"{origin}/.well-known/oauth-protected-resource",
-                headers={"Accept": "application/json"},
-            )
-            if response.status_code == 200:
-                servers = response.json().get("authorization_servers") or []
-                if servers:
-                    issuer = str(servers[0]).rstrip("/")
-        except httpx.HTTPError:
-            pass
+        candidates = [
+            f"{origin}/.well-known/oauth-protected-resource{url_path}",
+            f"{origin}/.well-known/oauth-protected-resource",
+        ]
+        for candidate in candidates:
+            try:
+                response = await client.get(
+                    candidate, headers={"Accept": "application/json"}
+                )
+                if response.status_code == 200:
+                    servers = response.json().get("authorization_servers") or []
+                    if servers:
+                        issuer = str(servers[0]).rstrip("/")
+                        break
+            except httpx.HTTPError:
+                continue
 
         metadata: dict = {}
-        for path in ("/.well-known/oauth-authorization-server", "/.well-known/openid-configuration"):
+        for path in (
+            "/.well-known/oauth-authorization-server",
+            "/.well-known/openid-configuration",
+        ):
             try:
                 response = await client.get(f"{issuer}{path}", headers={"Accept": "application/json"})
                 if response.status_code == 200:
@@ -91,14 +106,42 @@ async def discover_auth_endpoints(url: str) -> dict[str, str]:
         "issuer": issuer,
         "authorization_endpoint": metadata.get("authorization_endpoint", f"{issuer}/authorize"),
         "token_endpoint": metadata.get("token_endpoint", f"{issuer}/token"),
+        "registration_endpoint": metadata.get("registration_endpoint"),
     }
+
+
+def _client_id(connector: McpConnector) -> str:
+    return connector.client_id_registered or get_settings().mcp_oauth_client_id
+
+
+async def register_client(connector: McpConnector, endpoints: dict) -> str:
+    """RFC 7591 dynamic client registration against the MCP server's AS."""
+    settings = get_settings()
+    async with httpx.AsyncClient(timeout=10) as client:
+        response = await client.post(
+            endpoints["registration_endpoint"],
+            json={
+                "client_name": f"agent-harness-{connector.name}",
+                "redirect_uris": [settings.mcp_oauth_redirect_uri],
+                "grant_types": ["authorization_code"],
+                "response_types": ["code"],
+                "token_endpoint_auth_method": "none",
+            },
+            headers={"Accept": "application/json"},
+        )
+    response.raise_for_status()
+    document = response.json()
+    client_id = document.get("client_id")
+    if not client_id:
+        raise ValueError("registration endpoint returned no client_id")
+    return str(client_id)
 
 
 def authorization_url(connector: McpConnector, endpoints: dict, state: str, challenge: str) -> str:
     settings = get_settings()
     params = {
         "response_type": "code",
-        "client_id": settings.mcp_oauth_client_id,
+        "client_id": _client_id(connector),
         "redirect_uri": settings.mcp_oauth_redirect_uri,
         "scope": " ".join(connector.scopes or []),
         "state": state,
@@ -121,7 +164,7 @@ async def exchange_code(
                 "grant_type": "authorization_code",
                 "code": code,
                 "redirect_uri": settings.mcp_oauth_redirect_uri,
-                "client_id": settings.mcp_oauth_client_id,
+                "client_id": _client_id(connector),
                 "code_verifier": verifier,
                 "resource": connector.url,
             },
