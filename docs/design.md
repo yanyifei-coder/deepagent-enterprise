@@ -152,6 +152,8 @@ deepagents 仍是 0.x，存在破坏性变更风险。依赖版本由 `uv.lock` 
 
 用户提供的中文课程：[datawhalechina/deepagents-in-action](https://github.com/datawhalechina/deepagents-in-action)（《Deep Agents 实战》，17 章）。文字内容采用 CC BY-NC-SA 4.0，本项目只记录链接和结论，不复制原文。
 
+本地已浅克隆到 `reference/deepagents-in-action/`（`git clone --depth 1`，当前为 `48842e2 chore: optimize assets`），该目录已加入 `.gitignore`。章节正文在 `content/`，需要查证时直接搜索该目录，不依赖在线站点。
+
 | 课程章节 | 对本项目的价值 | 采纳计划 |
 | --- | --- | --- |
 | 第 3 章 虚拟文件系统 | Backend 与上下文工程语义 | 已通过 `DbSkillBackend` + `CompositeBackend` 实践 |

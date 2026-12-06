@@ -6,6 +6,7 @@
 
 - [设计文档](docs/design.md)：目标架构、竞品基线、多租户、沙箱、Skills、MCP OAuth、管理后台、路线图。
 - [M0 与 M1-1 实现说明](docs/m0-implementation.md)：已实现范围、API、数据模型、验证结果与已知边界。
+- 参考课程已浅克隆到 `reference/deepagents-in-action/`（已加入 `.gitignore`，不随本项目提交）；章节正文在 `reference/deepagents-in-action/content/`。
 
 ## M1-1 进展
 
