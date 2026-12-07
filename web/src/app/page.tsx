@@ -117,25 +117,22 @@ export default function Home() {
   const isAdmin = ["tenant_admin", "platform_admin"].includes(principal.role);
 
   return (
-    <main className="min-h-screen bg-muted/30 p-4 md:p-6">
-      <div className="mx-auto max-w-[1400px] space-y-4">
+    <main className="flex min-h-screen flex-col bg-background p-4 md:p-6">
+      <div className="mx-auto flex w-full max-w-[1500px] flex-1 flex-col gap-4">
         <header className="flex items-center justify-between gap-4">
-          <div>
-            <h1 className="text-xl font-semibold">Agent Harness</h1>
-            <p className="text-xs text-muted-foreground">服务端沙箱执行 · 多租户 · 可审计</p>
-          </div>
+          <h1 className="text-lg font-semibold tracking-tight">Agent Harness</h1>
           <div className="flex items-center gap-3">
             <span className="text-sm text-muted-foreground">
-              {principal.tenant_id} / {principal.user_id}（{principal.role}）
+              {principal.user_id}（{principal.role}）
             </span>
-            <Button variant="outline" size="sm" onClick={() => {
+            <Button variant="outline" size="sm" className="cursor-pointer" onClick={() => {
               clearToken();
               setPrincipal(null);
             }}>退出</Button>
           </div>
         </header>
 
-        <Tabs defaultValue="workbench">
+        <Tabs defaultValue="workbench" className="flex-1">
           <TabsList>
             <TabsTrigger value="workbench">工作台</TabsTrigger>
             <TabsTrigger value="skills">我的 Skills</TabsTrigger>

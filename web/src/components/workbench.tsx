@@ -47,7 +47,7 @@ function toTurns(messages: Message[]): ChatTurn[] {
 
 function Markdown({ text }: { text: string }) {
   return (
-    <div className="space-y-2 text-sm leading-6 [&_a]:underline [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-xs [&_h2]:mt-3 [&_h2]:text-base [&_h2]:font-semibold [&_li]:ml-4 [&_li]:list-disc [&_ol>li]:list-decimal [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-zinc-950 [&_pre]:p-3 [&_pre]:text-xs [&_pre_code]:bg-transparent [&_pre_code]:text-zinc-100 [&_table]:w-full [&_td]:border [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:px-2 [&_th]:py-1">
+    <div className="space-y-3 text-sm leading-6 [&_a]:text-primary [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-xs [&_h2]:mt-4 [&_h2]:text-base [&_h2]:font-semibold [&_h3]:mt-3 [&_h3]:font-semibold [&_li]:ml-4 [&_li]:list-disc [&_ol>li]:list-decimal [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-zinc-950 [&_pre]:p-3 [&_pre]:text-xs [&_pre_code]:bg-transparent [&_pre_code]:text-zinc-100 [&_table]:w-full [&_td]:border [&_td]:border-border [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:border-border [&_th]:px-2 [&_th]:py-1">
       <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>
     </div>
   );
@@ -58,7 +58,7 @@ function ToolLine({ text }: { text: string }) {
   const firstLine = text.split("\n")[0] ?? "";
   const isSandbox = text.startsWith("mock sandbox executed");
   return (
-    <div className="ml-8 border-l-2 border-muted-foreground/20 pl-3">
+    <div className="ml-9 border-l-2 border-muted-foreground/20 pl-3">
       <button
         type="button"
         className="flex max-w-full cursor-pointer items-center gap-2 text-xs text-muted-foreground transition-colors duration-200 hover:text-foreground"
@@ -80,11 +80,11 @@ function ToolLine({ text }: { text: string }) {
 
 function TypingIndicator() {
   return (
-    <div className="mr-auto flex items-center gap-1 rounded-2xl rounded-bl-sm bg-secondary px-4 py-3">
+    <div className="mr-auto flex items-center gap-1 py-1">
       <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground/70 [animation-delay:0ms]" />
       <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground/70 [animation-delay:150ms]" />
       <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground/70 [animation-delay:300ms]" />
-      <span className="ml-2 text-xs text-muted-foreground">Agent 正在执行</span>
+      <span className="ml-2 text-xs text-muted-foreground">正在思考</span>
     </div>
   );
 }
@@ -237,144 +237,151 @@ export function Workbench({ principal }: { principal: Principal }) {
 
   return (
     <div className="grid gap-4 lg:grid-cols-[220px_minmax(0,1fr)_300px]">
-      <Card className="lg:col-span-1">
-        <CardHeader className="flex flex-row items-center justify-between gap-2 py-4">
-          <CardTitle className="text-sm">会话</CardTitle>
-          <Button aria-label="新建会话" size="sm" onClick={() => void createSession()}>
-            新建
-          </Button>
-        </CardHeader>
-        <CardContent>
-          <ScrollArea className="h-[560px]">
-            <div className="space-y-1" role="list" aria-label="会话列表">
-              {sessions.map((session) => (
-                <Button
-                  key={session.id}
-                  variant={session.id === sessionId ? "secondary" : "ghost"}
-                  className="h-auto w-full justify-start truncate px-2 py-2 text-left"
-                  onClick={() => {
-                    setSessionId(session.id);
-                    setMessages([]); // replay effect fetches persisted history
-                  }}
-                >
-                  {session.title}
-                </Button>
-              ))}
-              {sessions.length === 0 && <p className="text-sm text-muted-foreground">暂无会话</p>}
-            </div>
-          </ScrollArea>
-        </CardContent>
-      </Card>
-
-      <Card className="flex min-h-[640px] flex-col lg:col-span-1">
-        <CardHeader className="py-4">
-          <CardTitle className="text-sm">
-            对话{sessionId ? "" : "（先选择或新建会话）"}
-          </CardTitle>
-        </CardHeader>
-        <CardContent className="flex flex-1 flex-col gap-3">
-          <div
-            className="flex-1 overflow-y-auto rounded-md border bg-background p-4"
-            aria-label="对话记录"
-            aria-live="polite"
+      <aside className="lg:col-span-1">
+        <div className="sticky top-4 space-y-3 rounded-xl border bg-card p-3">
+          <Button
+            className="w-full cursor-pointer"
+            aria-label="新建会话"
+            onClick={() => void createSession()}
           >
-            {turns.length === 0 && !busy && (
-              <div className="flex h-full min-h-[420px] flex-col items-center justify-center gap-2 text-center">
-                <p className="text-sm text-muted-foreground">选择或新建会话，向 Agent 描述任务</p>
-                <p className="text-xs text-muted-foreground">
-                  代码只在服务端沙箱执行 · 高危操作需审批 · 历史已持久化
-                </p>
+            新会话
+          </Button>
+          <Separator />
+          <nav aria-label="会话列表">
+            <p className="mb-1 px-2 text-xs font-medium text-muted-foreground">历史会话</p>
+            <ScrollArea className="h-[520px]">
+              <div className="space-y-0.5" role="list">
+                {sessions.map((session) => (
+                  <Button
+                    key={session.id}
+                    variant={session.id === sessionId ? "secondary" : "ghost"}
+                    className="h-auto w-full cursor-pointer justify-start truncate px-2 py-2 text-left text-sm"
+                    onClick={() => {
+                      setSessionId(session.id);
+                      setMessages([]); // replay effect fetches persisted history
+                    }}
+                  >
+                    <span className="truncate">{session.title}</span>
+                  </Button>
+                ))}
+                {sessions.length === 0 && (
+                  <p className="px-2 py-1 text-xs text-muted-foreground">暂无会话</p>
+                )}
               </div>
-            )}
-            <div className="space-y-4">
-              {turns.map((turn) => {
-                if (turn.kind === "system") {
-                  return (
-                    <div
-                      key={turn.id}
-                      className="mx-auto w-fit rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs text-amber-700 dark:text-amber-400"
-                    >
-                      {turn.text}
-                    </div>
-                  );
-                }
-                if (turn.kind === "tool") {
-                  return <ToolLine key={turn.id} text={turn.text} />;
-                }
-                const mine = turn.role === "user";
-                const streaming = turn.text.startsWith("\u0000stream");
-                const content = streaming ? turn.text.slice(7) : turn.text;
+            </ScrollArea>
+          </nav>
+          <Separator />
+          <p className="truncate px-2 text-xs text-muted-foreground">
+            {principal.user_id} · {principal.role}
+          </p>
+        </div>
+      </aside>
+
+      <main className="flex min-h-[calc(100vh-2rem)] flex-col lg:col-span-1">
+        <div
+          className="flex-1 overflow-y-auto px-4 pt-4"
+          aria-label="对话记录"
+          aria-live="polite"
+        >
+          {turns.length === 0 && !busy && (
+            <div className="flex h-full min-h-[420px] flex-col items-center justify-center gap-2 text-center">
+              <h2 className="text-2xl font-semibold tracking-tight">Agent 工作台</h2>
+              <p className="text-sm text-muted-foreground">
+                在下方输入任务开始 · 高危操作需审批 · 历史已持久化
+              </p>
+            </div>
+          )}
+          <div className="mx-auto flex max-w-3xl flex-col gap-5 pb-4">
+            {turns.map((turn) => {
+              if (turn.kind === "system") {
                 return (
-                  <div key={turn.id} className={`flex ${mine ? "justify-end" : "justify-start"}`}>
-                    <div
-                      className={`max-w-[85%] rounded-2xl px-4 py-2.5 ${
-                        mine
-                          ? "rounded-br-sm bg-primary text-primary-foreground"
-                          : "rounded-bl-sm bg-secondary"
-                      }`}
-                    >
-                      {!mine && (
-                        <p className="mb-1 text-xs font-medium text-muted-foreground">
-                          Agent{streaming ? "（输出中…）" : ""}
-                        </p>
-                      )}
-                      {mine ? (
-                        <p className="text-sm leading-6 whitespace-pre-wrap">{turn.text}</p>
-                      ) : (
-                        <Markdown text={content} />
-                      )}
+                  <div
+                    key={turn.id}
+                    className="mx-auto w-fit rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs text-amber-700 dark:text-amber-400"
+                  >
+                    {turn.text}
+                  </div>
+                );
+              }
+              if (turn.kind === "tool") {
+                return <ToolLine key={turn.id} text={turn.text} />;
+              }
+              const mine = turn.role === "user";
+              const streaming = turn.text.startsWith("\u0000stream");
+              const content = streaming ? turn.text.slice(7) : turn.text;
+              if (mine) {
+                return (
+                  <div key={turn.id} className="flex flex-col items-end">
+                    <div className="max-w-[70%] rounded-2xl bg-chat-user-bubble px-4 py-2.5">
+                      <p className="text-sm leading-6 whitespace-pre-wrap">{content}</p>
                     </div>
                   </div>
                 );
-              })}
-              {busy && !turns.some((t) => t.text.startsWith("\u0000stream")) && <TypingIndicator />}
-              <div ref={scrollRef} />
+              }
+              return (
+                <div key={turn.id} className="flex flex-col">
+                  <p className="mb-1 text-xs font-medium text-muted-foreground">
+                    Agent{streaming ? "（输出中…）" : ""}
+                  </p>
+                  <Markdown text={content} />
+                </div>
+              );
+            })}
+            {busy && !turns.some((t) => t.text.startsWith("\u0000stream")) && <TypingIndicator />}
+            <div ref={scrollRef} />
+          </div>
+        </div>
+        {error && (
+          <p className="mx-auto max-w-3xl px-4 text-sm text-destructive" role="alert">{error}</p>
+        )}
+        <div className="sticky bottom-0 bg-background px-4 pb-3 pt-2">
+          <div className="mx-auto max-w-3xl">
+            <div className="flex items-end gap-2 rounded-2xl border bg-card p-2 shadow-sm transition-colors duration-200 focus-within:ring-1 focus-within:ring-ring">
+              <Textarea
+                ref={textareaRef}
+                aria-label="任务描述"
+                placeholder="描述任务…（Enter 发送，Shift+Enter 换行）"
+                value={prompt}
+                rows={1}
+                className="max-h-40 resize-none border-0 bg-transparent shadow-none focus-visible:ring-0"
+                onChange={(event) => {
+                  setPrompt(event.target.value);
+                  autoGrow();
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === "Enter" && !event.shiftKey) {
+                    event.preventDefault();
+                    void send();
+                  }
+                }}
+                disabled={!sessionId || busy}
+              />
+              <Button
+                size="sm"
+                className="shrink-0 cursor-pointer"
+                onClick={() => void send()}
+                disabled={!sessionId || busy || !prompt.trim()}
+              >
+                {busy ? "运行中…" : "发送"}
+              </Button>
             </div>
+            <p className="mt-1.5 text-center text-xs text-muted-foreground">
+              Enter 发送 · Shift+Enter 换行 · 高危操作会出现在待审批面板
+            </p>
           </div>
-          {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
-          <div className="flex items-end gap-2 rounded-2xl border p-2 transition-colors duration-200 focus-within:ring-1 focus-within:ring-ring">
-            <Textarea
-              ref={textareaRef}
-              aria-label="任务描述"
-              placeholder="描述任务…（Enter 发送，Shift+Enter 换行）"
-              value={prompt}
-              rows={1}
-              className="max-h-40 resize-none border-0 shadow-none focus-visible:ring-0"
-              onChange={(event) => {
-                setPrompt(event.target.value);
-                autoGrow();
-              }}
-              onKeyDown={(event) => {
-                if (event.key === "Enter" && !event.shiftKey) {
-                  event.preventDefault();
-                  void send();
-                }
-              }}
-              disabled={!sessionId || busy}
-            />
-            <Button
-              size="sm"
-              className="shrink-0"
-              onClick={() => void send()}
-              disabled={!sessionId || busy || !prompt.trim()}
-            >
-              {busy ? "运行中…" : "发送"}
-            </Button>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            Enter 发送 · Shift+Enter 换行 · 高危操作会出现在右侧待审批面板
-          </p>
-        </CardContent>
-      </Card>
+        </div>
+      </main>
 
-      <Card className="lg:col-span-1">
-        <CardHeader className="py-4">
-          <CardTitle className="text-sm">待审批</CardTitle>
-        </CardHeader>
-        <CardContent>
-          <Separator className="mb-3" />
-          <div className="space-y-3" role="list" aria-label="待审批列表">
-            {approvals.length === 0 && <p className="text-sm text-muted-foreground">没有待审批操作</p>}
+      <aside className="lg:col-span-1">
+        <div className="sticky top-4 rounded-xl border bg-card">
+          <div className="px-4 py-3">
+            <h3 className="text-sm font-medium">待审批</h3>
+          </div>
+          <Separator />
+          <div className="space-y-3 p-3" role="list" aria-label="待审批列表">
+            {approvals.length === 0 && (
+              <p className="text-sm text-muted-foreground">没有待审批操作</p>
+            )}
             {approvals.map((approval) => {
               const actions = approval.payload.actions ?? [];
               return (
@@ -409,6 +416,7 @@ export function Workbench({ principal }: { principal: Principal }) {
                   <div className="mt-3 flex gap-2">
                     <Button
                       size="sm"
+                      className="cursor-pointer"
                       aria-label={`批准 ${approval.id}`}
                       onClick={() => void decide(approval, "approve")}
                     >
@@ -417,6 +425,7 @@ export function Workbench({ principal }: { principal: Principal }) {
                     <Button
                       size="sm"
                       variant="outline"
+                      className="cursor-pointer"
                       aria-label={`拒绝 ${approval.id}`}
                       onClick={() => void decide(approval, "reject")}
                     >
@@ -427,11 +436,8 @@ export function Workbench({ principal }: { principal: Principal }) {
               );
             })}
           </div>
-        </CardContent>
-      </Card>
-      <p className="text-xs text-muted-foreground lg:col-span-3">
-        当前身份：{principal.tenant_id} / {principal.user_id}（{principal.role}）
-      </p>
+        </div>
+      </aside>
     </div>
   );
 }
