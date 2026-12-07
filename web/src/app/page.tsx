@@ -117,9 +117,9 @@ export default function Home() {
   const isAdmin = ["tenant_admin", "platform_admin"].includes(principal.role);
 
   return (
-    <main className="flex min-h-screen flex-col bg-background p-4 md:p-6">
-      <div className="mx-auto flex w-full max-w-[1500px] flex-1 flex-col gap-4">
-        <header className="flex items-center justify-between gap-4">
+    <main className="flex h-screen flex-col bg-background">
+      <div className="mx-auto flex w-full max-w-[1600px] flex-1 flex-col overflow-hidden p-4 md:p-6">
+        <header className="flex items-center justify-between gap-4 pb-4">
           <h1 className="text-lg font-semibold tracking-tight">Agent Harness</h1>
           <div className="flex items-center gap-3">
             <span className="text-sm text-muted-foreground">
@@ -132,13 +132,13 @@ export default function Home() {
           </div>
         </header>
 
-        <Tabs defaultValue="workbench" className="flex-1">
+        <Tabs defaultValue="workbench" className="min-h-0 flex-1">
           <TabsList>
             <TabsTrigger value="workbench">工作台</TabsTrigger>
             <TabsTrigger value="skills">我的 Skills</TabsTrigger>
             {isAdmin && <TabsTrigger value="admin">管理后台</TabsTrigger>}
           </TabsList>
-          <TabsContent value="workbench"><Workbench principal={principal} /></TabsContent>
+          <TabsContent value="workbench" className="mt-4 h-[calc(100%-3.5rem)]"><Workbench principal={principal} /></TabsContent>
           <TabsContent value="skills"><MySkills /></TabsContent>
           {isAdmin && <TabsContent value="admin"><AdminConsole /></TabsContent>}
         </Tabs>

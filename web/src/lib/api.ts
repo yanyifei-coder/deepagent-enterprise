@@ -114,10 +114,13 @@ export const api = {
     }),
   approvals: () => request<Approval[]>("/api/approvals"),
   decide: (id: string, decision: "approve" | "reject") =>
-    request<{ status: string; text: string }>(`/api/approvals/${id}/decide`, {
-      method: "POST",
-      body: JSON.stringify({ decision }),
-    }),
+    request<{ status: string; text: string; tool_outputs?: { name?: string; args?: Record<string, unknown>; output: string }[] }>(
+      `/api/approvals/${id}/decide`,
+      {
+        method: "POST",
+        body: JSON.stringify({ decision }),
+      },
+    ),
   myConnectors: () => request<Connector[]>("/api/mcp/connectors"),
   authorizeConnector: (id: string) =>
     request<{ authorize_url: string }>(`/api/mcp/connectors/${id}/authorize`, { method: "POST" }),

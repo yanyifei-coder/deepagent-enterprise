@@ -1,8 +1,10 @@
+import asyncio
 import hashlib
 import json
 import logging
 import re
 import secrets
+from collections.abc import Callable
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
 
@@ -235,36 +237,72 @@ async def list_sessions(principal: Principal = Depends(auth)):
 
 @app.post("/api/sessions/{session_id}/runs")
 async def run_session(session_id: str, body: RunRequest, principal: Principal = Depends(auth)):
-    async def events():
-        # The generator runs outside the request's context, so rebind the
-        # principal for skill backend owner resolution.
-        set_principal(principal)
-        async with tenant_db(principal) as db:
-            result = await db.execute(
-                select(SessionRow).where(
-                    SessionRow.id == session_id, SessionRow.tenant_id == principal.tenant_id
+    queue: asyncio.Queue[tuple[str, dict] | None] = asyncio.Queue()
+
+    def emit(event: str, data: dict) -> None:
+        queue.put_nowait((event, data))
+
+    async def execute() -> None:
+        # The agent run happens in a background task so token deltas can be
+        # streamed to the client as they arrive instead of after completion.
+        try:
+            # The generator runs outside the request's context, so rebind the
+            # principal for skill backend owner resolution.
+            set_principal(principal)
+            async with tenant_db(principal) as db:
+                result = await db.execute(
+                    select(SessionRow).where(
+                        SessionRow.id == session_id, SessionRow.tenant_id == principal.tenant_id
+                    )
                 )
-            )
-            session = result.scalar_one_or_none()
-            if session is None:
-                yield _sse("error", {"detail": "session not found"})
-                return
-            yield _sse("run.started", {"session_id": session_id})
-            outcome = await run(db, session, body.prompt, principal)
-            # 只输出"最终回复轮"的 delta（deltas 与最终文本同源，逐字复现 run.completed 的 text）；
-            # 中间轮（工具调用决策）无文本 delta。工具输出在 completed 之前一次性给出。
-            for piece in outcome.deltas:
-                yield _sse("message.delta", {"text": piece})
-            for output in outcome.tool_outputs or []:
-                yield _sse("tool.executed", {"output": output})
-            if outcome.status == "awaiting_approval":
-                yield _sse("approval.requested", {
-                    "approval_id": outcome.approval_id, "command": outcome.command,
-                })
-            else:
-                yield _sse("run.completed", {"text": outcome.text})
+                session = result.scalar_one_or_none()
+                if session is None:
+                    emit("error", {"detail": "session not found"})
+                    return
+                emit("run.started", {"session_id": session_id})
+                outcome = await run(
+                    db, session, body.prompt, principal,
+                    on_delta=lambda piece: _emit_delta(emit, piece),
+                )
+                for output in outcome.tool_outputs or []:
+                    emit("tool.executed", {
+                        "tool_call_id": output["tool_call_id"],
+                        "tool_name": output["name"],
+                        "args": output["args"],
+                        "output": output["output"],
+                    })
+                if outcome.status == "awaiting_approval":
+                    emit("approval.requested", {
+                        "approval_id": outcome.approval_id,
+                        "command": outcome.command,
+                        "kind": "approval",
+                        "actions": outcome.actions,
+                    })
+                else:
+                    emit("run.completed", {"text": outcome.text})
+        except Exception as exc:
+            logger.exception("run failed")
+            emit("error", {"detail": str(exc)})
+        finally:
+            queue.put_nowait(None)
+
+    async def events():
+        task = asyncio.create_task(execute())
+        try:
+            while True:
+                item = await queue.get()
+                if item is None:
+                    break
+                event, data = item
+                yield _sse(event, data)
+        finally:
+            task.cancel()
 
     return StreamingResponse(events(), media_type="text/event-stream")
+
+
+async def _emit_delta(emit: Callable[[str, dict], None], piece: str) -> None:
+    emit("message.delta", {"text": piece})
 
 
 @app.get("/api/sessions/{session_id}/messages")

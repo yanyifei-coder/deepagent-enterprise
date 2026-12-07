@@ -1,4 +1,5 @@
 import json
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 
 from langchain_core.messages import AIMessageChunk, ToolMessage
@@ -19,8 +20,12 @@ class RunResult:
     text: str = ""
     approval_id: str | None = None
     command: str | None = None
-    tool_outputs: list[str] | None = None
+    tool_outputs: list[dict] | None = None
     deltas: list[str] = field(default_factory=list)  # streamed token pieces
+    actions: list[dict] = field(default_factory=list)  # pending approval actions
+
+
+DeltaCallback = Callable[[str], Awaitable[None]]
 
 
 def _interrupt_info(result: dict) -> dict | None:
@@ -32,7 +37,12 @@ def _interrupt_info(result: dict) -> dict | None:
     if not isinstance(value, dict):
         return None
     if value.get("command"):
-        return {"kind": "command", "command": value["command"], "actions": []}
+        command = value["command"]
+        return {
+            "kind": "command",
+            "command": command,
+            "actions": [{"name": "execute", "args": {"command": command}}],
+        }
     actions = value.get("action_requests") or []
     if actions:
         normalized = [
@@ -54,12 +64,26 @@ def _final_text(result: dict) -> str:
     return ""
 
 
-def _tool_outputs(result: dict, known_ids: set[str]) -> list[str]:
-    return [
-        message.content if isinstance(message.content, str) else json.dumps(message.content)
+def _tool_outputs(result: dict, known_ids: set[str]) -> list[dict]:
+    """Structured tool executions for the UI: name, args, output, call id."""
+    outputs = [
+        {
+            "tool_call_id": message.tool_call_id,
+            "output": message.content if isinstance(message.content, str) else json.dumps(message.content),
+        }
         for message in result.get("messages", [])
         if isinstance(message, ToolMessage) and message.id not in known_ids
     ]
+    calls = {
+        call.get("tool_call_id"): call
+        for call in reversed(tool_log.get() or [])
+        if call.get("tool_call_id")
+    }
+    for output in outputs:
+        call = calls.get(output["tool_call_id"])
+        output["name"] = call["tool"] if call else "tool"
+        output["args"] = call.get("args") if call else {}
+    return outputs
 
 
 async def _existing_tool_ids(agent, config: dict) -> set[str]:
@@ -79,7 +103,13 @@ async def _audit_tool_calls(db: AsyncSession, session: SessionRow, principal: Pr
         )
 
 
-async def run(db: AsyncSession, session: SessionRow, prompt: str, principal: Principal) -> RunResult:
+async def run(
+    db: AsyncSession,
+    session: SessionRow,
+    prompt: str,
+    principal: Principal,
+    on_delta: DeltaCallback | None = None,
+) -> RunResult:
     token = tool_log.set([])
     try:
         await add_audit(
@@ -110,6 +140,8 @@ async def run(db: AsyncSession, session: SessionRow, prompt: str, principal: Pri
                         piece = message_chunk.content if isinstance(message_chunk.content, str) else ""
                         if piece:
                             deltas.append(piece)
+                            if on_delta is not None:
+                                await on_delta(piece)
                 elif mode == "values":
                     result = chunk
             if result is None:
@@ -139,17 +171,22 @@ async def run(db: AsyncSession, session: SessionRow, prompt: str, principal: Pri
                     db, tenant_id=principal.tenant_id, session_id=session.id,
                     role="system",
                     content=info["command"] or info["actions"][0]["name"] if info["actions"] else "工具调用待审批",
-                    payload={"approval_id": approval.id, "kind": info["kind"]},
+                    payload={
+                        "approval_id": approval.id, "kind": info["kind"],
+                        "actions": info["actions"],
+                    },
                 )
                 for output in tool_outputs:
                     await add_message(
                         db, tenant_id=principal.tenant_id, session_id=session.id,
-                        role="tool", content=output,
+                        role="tool", content=output["output"],
+                        payload={"name": output["name"], "args": output["args"],
+                                 "tool_call_id": output["tool_call_id"]},
                     )
                 return RunResult(
                     status="awaiting_approval", approval_id=approval.id,
                     command=info["command"] or None, tool_outputs=tool_outputs,
-                    deltas=deltas,
+                    deltas=deltas, actions=info["actions"],
                 )
 
             await add_audit(
@@ -160,7 +197,9 @@ async def run(db: AsyncSession, session: SessionRow, prompt: str, principal: Pri
             for output in tool_outputs:
                 await add_message(
                     db, tenant_id=principal.tenant_id, session_id=session.id,
-                    role="tool", content=output,
+                    role="tool", content=output["output"],
+                    payload={"name": output["name"], "args": output["args"],
+                             "tool_call_id": output["tool_call_id"]},
                 )
             await add_message(
                 db, tenant_id=principal.tenant_id, session_id=session.id,
@@ -195,7 +234,11 @@ async def decide(
         db, tenant_id=principal.tenant_id, session_id=approval.session_id,
         role="system",
         content=f"审批已{'批准' if decision == 'approve' else '拒绝'}",
-        payload={"approval_id": approval.id, "decision": decision},
+        payload={
+            "approval_id": approval.id, "decision": decision,
+            "kind": approval.kind,
+            "actions": (approval.payload or {}).get("actions") or [],
+        },
     )
 
     result = await db.execute(
@@ -232,7 +275,9 @@ async def decide(
             for output in _tool_outputs(resumed, known_ids):
                 await add_message(
                     db, tenant_id=principal.tenant_id, session_id=session.id,
-                    role="tool", content=output,
+                    role="tool", content=output["output"],
+                    payload={"name": output["name"], "args": output["args"],
+                             "tool_call_id": output["tool_call_id"]},
                 )
             await add_message(
                 db, tenant_id=principal.tenant_id, session_id=session.id,

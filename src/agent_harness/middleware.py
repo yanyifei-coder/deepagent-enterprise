@@ -27,6 +27,7 @@ def policy_guard(principal: Principal):
         entry = {
             "tool": name,
             "args": args,
+            "tool_call_id": call["id"],
             "tenant_id": principal.tenant_id,
             "user_id": principal.user_id,
         }
