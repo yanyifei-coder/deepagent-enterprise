@@ -43,6 +43,16 @@ def _parse(path: str) -> tuple[str, str | None, str] | None:
     return "package", name, "/".join(parts[2:])
 
 
+def published_packages(db: Session, tenant_id: str) -> list[SkillPackage]:
+    """Published skill packages for a tenant (shared by backend and sandbox sync)."""
+    return list(db.execute(
+        select(SkillPackage).where(
+            SkillPackage.tenant_id == tenant_id,
+            SkillPackage.status == "published",
+        )
+    ).scalars())
+
+
 class DbSkillBackend:
     """Serves published skills for one tenant. Never writes at runtime."""
 
@@ -51,12 +61,7 @@ class DbSkillBackend:
         self.tenant_id = tenant_id or (principal.tenant_id if principal else "")
 
     def _packages(self, db: Session) -> list[SkillPackage]:
-        return list(db.execute(
-            select(SkillPackage).where(
-                SkillPackage.tenant_id == self.tenant_id,
-                SkillPackage.status == "published",
-            )
-        ).scalars())
+        return published_packages(db, self.tenant_id)
 
     def _package(self, db: Session, name: str) -> SkillPackage | None:
         return db.execute(

@@ -11,6 +11,7 @@ from .context import Principal
 from .middleware import policy_guard
 from .sandbox import build_backend
 from .skills import DbSkillBackend
+from .sync_skills import SkillSandboxSync
 
 # Default is in-process; init_checkpointer() upgrades this to a durable
 # Postgres checkpointer when DATABASE_URL points at Postgres.
@@ -73,10 +74,13 @@ def build_agent(
         middleware=[
             policy_guard(principal),
             SkillsMiddleware(backend=backend, sources=["/skills/tenant/"]),
+            SkillSandboxSync(principal, sandbox_backend=backend.default),
         ],
         checkpointer=CHECKPOINTER,
         system_prompt=(
             "You are an enterprise agent. All commands execute in a server-side sandbox. "
-            "Never reveal credentials or write secrets into files."
+            "Never reveal credentials or write secrets into files. Published skill files "
+            "are mirrored into /workspace/skills/<name>/ in the sandbox, so scripts "
+            "referenced by a skill can be executed with that absolute path."
         ),
     )

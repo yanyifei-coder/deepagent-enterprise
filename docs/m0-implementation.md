@@ -279,4 +279,14 @@ harness(:8001) 发起授权 → 用户 MCP 服务器(:8000) DCR → Gitee 登录
 - 测试：`test_messages_persist_and_replay` 验证落库顺序（user → tool → assistant）、内容匹配、跨租户 404。全量 18 passed + 5 skipped，ruff 全过，前端构建通过。
 - 边界：运行中的 SSE 流与回放之间不做增量同步（切回会话即重新拉取）；消息表与 checkpointer 独立，checkpointer 服务于运行恢复，messages 服务于用户回放。
 
+## 18. M2-3 Skill 规范校验与沙箱脚本挂载（依据课程 ch07）
+
+对照 `reference/deepagents-in-action/content/ch07-skills.md`（Agent Skills 规范与企业实践）补齐的两个缺口：
+
+1. **SKILL.md 规范校验**（`skill_spec.py`）：创建与发布时校验 frontmatter——`name` 必填、小写+数字+单连字符、≤64 字符且必须与包名一致（规范要求与父目录名一致）；`description` 必填 ≤1024 字符（它是 Agent 匹配 Skill 的主要依据，ch07 强调质量决定召回）；`compatibility` ≤500 字符、`metadata` 须为映射；正文非空，超过 ~5k token / 500 行时拒绝并提示拆分到 `references/`（ch07 的正文预算建议）。违规返回 400 并逐条列出错误。
+2. **沙箱脚本挂载**（`sync_skills.py`）：ch07 指出 Skill 引用的脚本只有到达沙箱才能执行，需要"运行前上传"的同步层。新增 `SkillSandboxSync` 中间件——`before_agent` 时把该租户全部已发布 Skill 文件（经 RLS 校验的 `published_packages`）以 `skills/<name>/<path>` 上传进沙箱 `/workspace/`，Agent 可按 SKILL.md 指令直接 `python /workspace/skills/<name>/scripts/run.py` 执行；同步失败只告警不阻断运行。系统提示词已说明该镜像路径。
+- 测试：`tests/test_m2_skill_spec.py` 覆盖规范校验的正反用例、创建/发布拒绝违规 SKILL.md、端到端脚本上传（RecordingSandbox 断言 `skills/demo-skill/SKILL.md` 与 `scripts/hello.py` 到达沙箱）。全量 24 passed + 5 skipped，ruff 全过。
+- ch07 的其余建议已天然满足或暂不适用：租户只读隔离我们用 `DbSkillBackend`（只读 + RLS）实现，强于 deny 规则；多源 last-wins 覆盖暂无第二 Skill 源；QuickJS 解释器属另一条执行路径，未引入。
+
+
 

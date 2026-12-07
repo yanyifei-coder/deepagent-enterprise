@@ -13,6 +13,7 @@ from sqlalchemy import select
 
 from . import mcp as mcp_helpers
 from . import oidc as oidc_helpers
+from . import skill_spec
 from .config import get_settings
 from .context import Principal, set_principal
 from .db import (
@@ -431,6 +432,12 @@ async def create_skill(body: SkillRequest, principal: Principal = Depends(auth))
         raise HTTPException(status_code=400, detail="invalid skill name")
     if "SKILL.md" not in body.files:
         raise HTTPException(status_code=400, detail="SKILL.md is required")
+    try:
+        skill_errors = skill_spec.validate_skill_md(body.name, body.files["SKILL.md"])
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if skill_errors:
+        raise HTTPException(status_code=400, detail="; ".join(skill_errors))
     async with tenant_db(principal) as db:
         exists = await db.execute(
             select(SkillPackage).where(
@@ -485,6 +492,16 @@ async def _set_skill_status(
             contents = {f.path: f.content for f in files.scalars()}
             if "SKILL.md" not in contents:
                 raise HTTPException(status_code=400, detail="SKILL.md is required")
+            try:
+                publish_errors = skill_spec.validate_skill_md(
+                    package.name, contents["SKILL.md"]
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=str(exc)) from exc
+            if publish_errors:
+                raise HTTPException(
+                    status_code=400, detail="; ".join(publish_errors)
+                )
             package.content_hash = _skill_hash(contents)
             if package.status == "published":
                 package.version += 1
