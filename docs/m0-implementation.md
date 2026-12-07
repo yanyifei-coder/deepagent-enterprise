@@ -288,5 +288,16 @@ harness(:8001) 发起授权 → 用户 MCP 服务器(:8000) DCR → Gitee 登录
 - 测试：`tests/test_m2_skill_spec.py` 覆盖规范校验的正反用例、创建/发布拒绝违规 SKILL.md、端到端脚本上传（RecordingSandbox 断言 `skills/demo-skill/SKILL.md` 与 `scripts/hello.py` 到达沙箱）。全量 24 passed + 5 skipped，ruff 全过。
 - ch07 的其余建议已天然满足或暂不适用：租户只读隔离我们用 `DbSkillBackend`（只读 + RLS）实现，强于 deny 规则；多源 last-wins 覆盖暂无第二 Skill 源；QuickJS 解释器属另一条执行路径，未引入。
 
+## 19. M2-4 共享 + 个人 Skill 分层（ch07 模式）
+
+- 数据：`skill_packages` 加 `owner_user_id`（NULL = 共享层），唯一约束改为 `(tenant_id, owner_user_id, name)`——共享层与各用户的个人层各自重名不冲突；`visibility` 取值 `shared | personal`。
+- 后端路由：`CompositeBackend` 挂 `/skills/shared/`（`DbSkillBackend`，只读、仅 published）与 `/skills/personal/`（`PersonalSkillBackend`，按用户过滤；**Agent 可写**——write/edit/delete 落库为该用户的包，draft 状态对自己可见，发布后进入发现列表）。`SkillsMiddleware(sources=[shared, personal])` 顺序即优先级，同名时个人覆盖共享（last-wins）。
+- 权限：共享层创建/发布仅管理员；个人层任何 member 可创建、仅所有者可发布/撤回；Agent 写入自动归属当前用户。跨用户读写被 owner 过滤阻断（实测 bob 读 alice 的个人包为 `file_not_found`）。
+- API：新增 `GET /api/skills`（当前用户可见的两层列表）；`POST /api/admin/skills` 的 `visibility` 支持 `personal`（member 可用）。
+- 沙箱同步：`SkillSandboxSync` 镜像两层文件到 `/workspace/skills/shared/...` 与 `/workspace/skills/personal/...`。
+- 前端：新增"我的 Skills"页（所有角色可见）——分共享库/我的 Skills 两区展示，个人层可新建（SKILL.md 编辑器）、发布/撤回；管理员仍走管理后台管理共享层。
+- 修复：SSE 流式生成器在请求上下文之外执行，contextvar 中的 principal 丢失，导致个人层所有权解析失败——生成器入口重新 `set_principal`。
+- 测试：`tests/test_m2_skill_layers.py` 覆盖个人层读写、跨用户隔离、Agent 经 write_file 创建个人 Skill、同名 last-wins 生效。全量 28 passed + 5 skipped，ruff 全过，前端构建通过。
+
 
 

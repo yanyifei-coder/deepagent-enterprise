@@ -20,6 +20,7 @@
 - M2-1：Docker 沙箱——`SANDBOX_MODE=docker`，每次执行在一次性容器内（网络隔离、自动清理），本机即可获得与 E2B 等价的隔离语义；E2B 适配器保留。
 - M2-2：会话历史持久化——每次运行的 prompt/工具输出/审批/回复落库，`GET /api/sessions/{id}/messages` 回放，前端刷新不再丢消息。
 - M2-3：Skill 规范校验（SKILL.md frontmatter 按Agent Skills 规范 + 正文预算）与沙箱脚本挂载（已发布 Skill 文件运行前镜像进沙箱，可直接执行）。
+- M2-4：共享 + 个人 Skill 分层——共享库管理员只读维护，个人层每用户可写、Agent 可沉淀，同名时个人版覆盖共享版（last-wins）。
 
 SCIM 用户同步、SaaS 每租户 IdP 配置仍在后续阶段。
 

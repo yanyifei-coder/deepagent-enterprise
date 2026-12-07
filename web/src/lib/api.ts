@@ -37,6 +37,7 @@ export type Skill = {
   status: string;
   version: number;
   visibility?: string;
+  owner_user_id?: string | null;
 };
 
 export type AuditEntry = {
@@ -134,10 +135,11 @@ export const api = {
       body: JSON.stringify({ enabled }),
     }),
   skills: () => request<Skill[]>("/api/admin/skills"),
-  createSkill: (body: { name: string; description: string; files: Record<string, string> }) =>
+  mySkills: () => request<Skill[]>("/api/skills"),
+  createSkill: (body: { name: string; description: string; files: Record<string, string>; visibility?: string }) =>
     request<{ id: string; status: string }>("/api/admin/skills", {
       method: "POST",
-      body: JSON.stringify({ ...body, visibility: "tenant" }),
+      body: JSON.stringify({ ...body, visibility: body.visibility ?? "shared" }),
     }),
   toggleSkill: (id: string, publish: boolean) =>
     request<{ id: string; status: string }>(

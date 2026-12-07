@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { AdminConsole } from "@/components/admin-console";
+import { MySkills } from "@/components/my-skills";
 import { Workbench } from "@/components/workbench";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -137,9 +138,11 @@ export default function Home() {
         <Tabs defaultValue="workbench">
           <TabsList>
             <TabsTrigger value="workbench">工作台</TabsTrigger>
+            <TabsTrigger value="skills">我的 Skills</TabsTrigger>
             {isAdmin && <TabsTrigger value="admin">管理后台</TabsTrigger>}
           </TabsList>
           <TabsContent value="workbench"><Workbench principal={principal} /></TabsContent>
+          <TabsContent value="skills"><MySkills /></TabsContent>
           {isAdmin && <TabsContent value="admin"><AdminConsole /></TabsContent>}
         </Tabs>
       </div>
