@@ -28,17 +28,22 @@ def _seed_personal_skill(client: TestClient, user: str, name: str, body: str) ->
     """Seed via a personal login so the row belongs to that user (also dedupes)."""
     headers = _login(client, "tenant-a", user)
     existing = client.get("/api/skills", headers=headers).json()
-    match = next((s for s in existing if s["name"] == name), None)
+    match = next(
+        (s for s in existing
+         if s["name"] == name and s["visibility"] == "personal"),
+        None,
+    )
     if match:
         if match["status"] != "published":
             client.post(f"/api/admin/skills/{match['id']}/publish", headers=headers)
-        return
+        return "deduped", match["status"]
     response = client.post("/api/admin/skills", json={
         "name": name, "description": f"personal {name}",
         "visibility": "personal",
         "files": {"SKILL.md": f"---\nname: {name}\ndescription: personal\n---\n{body}"},
     }, headers=headers)
     assert response.status_code in (201, 409), response.text
+    return response.status_code, response.text
     if response.status_code == 201:
         client.post(f"/api/admin/skills/{response.json()['id']}/publish", headers=headers)
 
@@ -130,7 +135,8 @@ def test_last_wins_personal_overrides_shared(client, monkeypatch):
     assert shared.status_code == 201, shared.text
     client.post(f"/api/admin/skills/{shared.json()['id']}/publish", headers=admin)
 
-    _seed_personal_skill(client, "alice", "code-review", "PERSONAL_RULES_V2")
+    seed_resp = _seed_personal_skill(client, "alice", "code-review", "PERSONAL_RULES_V2")
+    print("SEED:", seed_resp)
 
     def read_via_agent() -> str:
         model = ScriptedModel(messages=iter([
