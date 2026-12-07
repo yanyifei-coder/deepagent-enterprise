@@ -6,6 +6,7 @@ import secrets
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlencode
 
+import httpx
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from fastapi.responses import RedirectResponse, StreamingResponse
 from pydantic import BaseModel
@@ -21,6 +22,7 @@ from .db import (
     McpConnector,
     McpGrant,
     MemberRow,
+    ModelConfig,
     SessionFactory,
     SessionRow,
     SkillFile,
@@ -249,6 +251,8 @@ async def run_session(session_id: str, body: RunRequest, principal: Principal = 
                 return
             yield _sse("run.started", {"session_id": session_id})
             outcome = await run(db, session, body.prompt, principal)
+            for piece in outcome.deltas:
+                yield _sse("message.delta", {"text": piece})
             for output in outcome.tool_outputs or []:
                 yield _sse("tool.executed", {"output": output})
             if outcome.status == "awaiting_approval":
@@ -357,6 +361,99 @@ async def admin_audit(
 def _skill_hash(files: dict[str, str]) -> str:
     payload = json.dumps(files, sort_keys=True, ensure_ascii=False).encode()
     return hashlib.sha256(payload).hexdigest()
+
+
+class ModelConfigRequest(BaseModel):
+    model: str  # e.g. openai:glm-5.3-flash
+    base_url: str | None = None
+    api_key: str | None = None  # omitted = keep existing
+
+
+async def _get_model_config_row(db, tenant_id: str) -> ModelConfig | None:
+    result = await db.execute(
+        select(ModelConfig).where(ModelConfig.tenant_id == tenant_id)
+    )
+    return result.scalar_one_or_none()
+
+
+@app.get("/api/admin/model-config")
+async def get_model_config(principal: Principal = Depends(auth)):
+    require_role(principal, "tenant_admin", "platform_admin")
+    async with tenant_db(principal) as db:
+        row = await _get_model_config_row(db, principal.tenant_id)
+        if row is None:
+            settings = get_settings()
+            return {
+                "model": settings.model,
+                "base_url": settings.openai_base_url or None,
+                "api_key_set": bool(settings.openai_api_key),
+                "source": "env",
+            }
+        return {
+            "model": row.model,
+            "base_url": row.base_url,
+            "api_key_set": bool(row.api_key_encrypted),
+            "source": "db",
+        }
+
+
+@app.put("/api/admin/model-config")
+async def put_model_config(body: ModelConfigRequest, principal: Principal = Depends(auth)):
+    require_role(principal, "tenant_admin", "platform_admin")
+    if not body.model.startswith("openai:"):
+        raise HTTPException(status_code=400, detail="model must use the openai: prefix")
+    async with tenant_db(principal) as db:
+        row = await _get_model_config_row(db, principal.tenant_id)
+        if row is None:
+            row = ModelConfig(tenant_id=principal.tenant_id)
+            db.add(row)
+        row.model = body.model
+        row.base_url = body.base_url or None
+        if body.api_key:  # empty = keep existing key
+            row.api_key_encrypted = mcp_helpers.encrypt_secret(body.api_key)
+        row.updated_by = principal.user_id
+        row.updated_at = datetime.now(UTC)
+        await db.commit()
+        await add_audit(
+            db, tenant_id=principal.tenant_id, user_id=principal.user_id,
+            event_type="admin.model_config.updated",
+            payload={"model": body.model, "base_url": body.base_url or ""},
+        )
+        return {"model": row.model, "base_url": row.base_url, "api_key_set": bool(row.api_key_encrypted)}
+
+
+@app.post("/api/admin/model-config/test")
+async def test_model_config(body: ModelConfigRequest, principal: Principal = Depends(auth)):
+    """Smoke-test the given model config with a minimal completion."""
+    require_role(principal, "tenant_admin", "platform_admin")
+    if not body.model.startswith("openai:"):
+        raise HTTPException(status_code=400, detail="model must use the openai: prefix")
+
+    from agent_harness.security import decrypt_secret
+
+    async with tenant_db(principal) as db:
+        row = await _get_model_config_row(db, principal.tenant_id)
+    api_key = body.api_key or (
+        decrypt_secret(row.api_key_encrypted)
+        if row and row.api_key_encrypted else get_settings().openai_api_key
+    )
+    base_url = body.base_url or (row.base_url if row else None) or get_settings().openai_base_url
+
+    try:
+        async with httpx.AsyncClient(timeout=30) as client:
+            response = await client.post(
+                f"{(base_url or 'https://api.openai.com/v1').rstrip('/')}/chat/completions",
+                headers={"Authorization": f"Bearer {api_key}"} if api_key else {},
+                json={
+                    "model": body.model.removeprefix("openai:"),
+                    "messages": [{"role": "user", "content": "回复：ok"}],
+                },
+            )
+        if response.status_code == 200:
+            return {"ok": True, "status": response.status_code}
+        return {"ok": False, "status": response.status_code, "detail": response.text[:200]}
+    except httpx.HTTPError as exc:
+        return {"ok": False, "status": 0, "detail": str(exc)[:200]}
 
 
 async def _get_skill(db, tenant_id: str, package_id: str) -> SkillPackage:

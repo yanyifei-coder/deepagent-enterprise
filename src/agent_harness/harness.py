@@ -50,11 +50,37 @@ async def shutdown_checkpointer() -> None:
         CHECKPOINTER = InMemorySaver()
 
 
-def build_model():
-    model = get_settings().model
+def build_model(tenant_id: str | None = None):
+    """Build the chat model; tenant DB config overrides env settings.
+
+    Falls back to env (MODEL / OPENAI_API_KEY / OPENAI_BASE_URL) when the
+    tenant has no stored config.
+    """
+    settings = get_settings()
+    model = settings.model
+    api_key = settings.openai_api_key
+    base_url = settings.openai_base_url
+
+    if tenant_id:
+        from .db import ModelConfig, SyncSessionFactory
+        from .security import decrypt_secret
+
+        with SyncSessionFactory() as db:
+            row = db.query(ModelConfig).filter_by(tenant_id=tenant_id).first()
+            if row is not None:
+                model = row.model
+                base_url = row.base_url or base_url
+                if row.api_key_encrypted:
+                    api_key = decrypt_secret(row.api_key_encrypted)
+
     if model.startswith("openai:"):
         model = model.removeprefix("openai:")
-    return ChatOpenAI(model=model, temperature=0)
+    kwargs: dict = {"model": model, "temperature": 0}
+    if api_key:
+        kwargs["api_key"] = api_key
+    if base_url:
+        kwargs["base_url"] = base_url
+    return ChatOpenAI(**kwargs)
 
 
 def build_agent(
@@ -72,7 +98,7 @@ def build_agent(
         },
     )
     return create_deep_agent(
-        model=build_model(),
+        model=build_model(tenant_id=principal.tenant_id),
         tools=tools or [],
         backend=backend,
         interrupt_on=interrupt_on,

@@ -141,7 +141,7 @@ def test_prefixed_tool_requires_approval_and_executes(client, monkeypatch):
         }]),
         AIMessage(content="done"),
     ]))
-    monkeypatch.setattr(harness, "build_model", lambda: model)
+    monkeypatch.setattr(harness, "build_model", lambda tenant_id=None: model)
 
     member = login(client, "tenant-a", "alice")
     session_id = client.post("/api/sessions", json={"title": "mcp"}, headers=member).json()["id"]

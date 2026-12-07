@@ -20,6 +20,7 @@ import {
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { api, type AuditEntry, type Connector, type Skill } from "@/lib/api";
+import { ModelSettings } from "@/components/model-settings";
 
 type Member = { user_id: string; role: string; created_at: string };
 
@@ -129,6 +130,7 @@ export function AdminConsole() {
           <TabsList className="flex flex-wrap">
             <TabsTrigger value="connectors">MCP 连接器</TabsTrigger>
             <TabsTrigger value="skills">Skills</TabsTrigger>
+            <TabsTrigger value="model">模型配置</TabsTrigger>
             <TabsTrigger value="members">成员</TabsTrigger>
             <TabsTrigger value="audit">审计</TabsTrigger>
           </TabsList>
@@ -253,6 +255,10 @@ export function AdminConsole() {
                 ))}
               </TableBody>
             </Table>
+          </TabsContent>
+
+          <TabsContent value="model">
+            <ModelSettings />
           </TabsContent>
 
           <TabsContent value="members" className="space-y-4">

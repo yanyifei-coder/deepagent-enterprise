@@ -72,7 +72,7 @@ def test_harness_never_starts_local_subprocess(client, monkeypatch):
     model = ScriptedModel(messages=iter([
         tool_call("python script.py"), AIMessage(content="finished"),
     ]))
-    monkeypatch.setattr(harness, "build_model", lambda: model)
+    monkeypatch.setattr(harness, "build_model", lambda tenant_id=None: model)
 
     headers = login(client, "tenant-a", "alice")
     session_id = create_session(client, headers)
@@ -89,7 +89,7 @@ def test_dangerous_command_requires_approval_and_is_audited(client, monkeypatch)
     model = ScriptedModel(messages=iter([
         tool_call("rm -rf /tmp/demo"), AIMessage(content="cleaned"),
     ]))
-    monkeypatch.setattr(harness, "build_model", lambda: model)
+    monkeypatch.setattr(harness, "build_model", lambda tenant_id=None: model)
 
     headers = login(client, "tenant-a", "alice", role="tenant_admin")
     session_id = create_session(client, headers)
@@ -117,7 +117,7 @@ def test_dangerous_command_requires_approval_and_is_audited(client, monkeypatch)
 
 def test_tenant_isolation(client, monkeypatch):
     monkeypatch.setattr(harness, "build_backend", lambda: sandbox.MockSandboxBackend())
-    monkeypatch.setattr(harness, "build_model", lambda: ScriptedModel(messages=iter([
+    monkeypatch.setattr(harness, "build_model", lambda tenant_id=None: ScriptedModel(messages=iter([
         AIMessage(content="nothing to do"),
     ])))
 
@@ -147,7 +147,7 @@ def test_denied_command_is_blocked(client, monkeypatch):
     model = ScriptedModel(messages=iter([
         tool_call("cat .env"), AIMessage(content="blocked"),
     ]))
-    monkeypatch.setattr(harness, "build_model", lambda: model)
+    monkeypatch.setattr(harness, "build_model", lambda tenant_id=None: model)
 
     headers = login(client, "tenant-a", "alice")
     session_id = create_session(client, headers)
@@ -184,7 +184,7 @@ def test_messages_persist_and_replay(client, monkeypatch):
         AIMessage(content="all done"),
     ]))
     monkeypatch.setattr(harness, "build_backend", lambda: sandbox.MockSandboxBackend())
-    monkeypatch.setattr(harness, "build_model", lambda: model)
+    monkeypatch.setattr(harness, "build_model", lambda tenant_id=None: model)
 
     session_id = client.post("/api/sessions", json={"title": "history"}, headers=member_headers).json()["id"]
     run = client.post(f"/api/sessions/{session_id}/runs", json={"prompt": "list files"}, headers=member_headers)

@@ -68,7 +68,7 @@ def read_skill_via_agent(client: TestClient, session_id: str, headers: dict, mon
         AIMessage(content="done"),
     ]))
     monkeypatch.setattr(harness, "build_backend", lambda: sandbox.MockSandboxBackend())
-    monkeypatch.setattr(harness, "build_model", lambda: model)
+    monkeypatch.setattr(harness, "build_model", lambda tenant_id=None: model)
     response = client.post(
         f"/api/sessions/{session_id}/runs",
         json={"prompt": "read the skill"}, headers=headers,

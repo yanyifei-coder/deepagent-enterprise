@@ -96,6 +96,19 @@ class MemberRow(Base):
     )
 
 
+class ModelConfig(Base):
+    __tablename__ = "model_configs"
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid4()))
+    tenant_id: Mapped[str] = mapped_column(String, index=True)
+    model: Mapped[str] = mapped_column(String)  # e.g. openai:glm-5.3-flash
+    base_url: Mapped[str | None] = mapped_column(String, default=None)
+    api_key_encrypted: Mapped[str | None] = mapped_column(String, default=None)
+    updated_by: Mapped[str | None] = mapped_column(String, default=None)
+    updated_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
+
+
 class SkillPackage(Base):
     __tablename__ = "skill_packages"
     __table_args__ = (UniqueConstraint("tenant_id", "owner_user_id", "name",
@@ -212,6 +225,7 @@ RLS_TABLES = [
     "skill_packages",
     "mcp_connectors",
     "mcp_grants",
+    "model_configs",
 ]
 
 def _policy_sql(table: str) -> str:

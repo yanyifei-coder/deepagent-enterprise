@@ -160,7 +160,21 @@ export function Workbench({ principal }: { principal: Principal }) {
     setMessages((current) => [...current, { id: crypto.randomUUID(), role: "user", text }]);
 
     const handle = (event: StreamEvent) => {
-      if (event.event === "tool.executed") {
+      if (event.event === "message.delta") {
+        const piece = String(event.data.text ?? "");
+        if (!piece) return;
+        setMessages((current) => {
+          const last = current[current.length - 1];
+          if (last && last.role === "assistant" && last.text.startsWith("\u0000stream")) {
+            const rest = last.text.slice(7);
+            const updated = [...current];
+            updated[updated.length - 1] = { ...last, text: rest + piece };
+            return updated;
+          }
+          // 首个 delta：插入流式占位气泡（\u0000stream 前缀标记 streaming 状态）
+          return [...current, { id: crypto.randomUUID(), role: "assistant", text: "\u0000stream" + piece }];
+        });
+      } else if (event.event === "tool.executed") {
         setMessages((current) => [
           ...current,
           { id: crypto.randomUUID(), role: "tool", text: String(event.data.output ?? "") },
@@ -176,10 +190,17 @@ export function Workbench({ principal }: { principal: Principal }) {
         ]);
         void refreshApprovals();
       } else if (event.event === "run.completed") {
-        setMessages((current) => [
-          ...current,
-          { id: crypto.randomUUID(), role: "assistant", text: String(event.data.text ?? "") },
-        ]);
+        const finalText = String(event.data.text ?? "");
+        setMessages((current) => {
+          const last = current[current.length - 1];
+          // 流式气泡被 tool/system 消息打断后，completed 直接追加完整回复
+          if (last && last.role === "assistant" && last.text.startsWith("\u0000stream")) {
+            const updated = [...current];
+            updated[updated.length - 1] = { ...last, id: crypto.randomUUID(), text: finalText };
+            return updated;
+          }
+          return [...current, { id: crypto.randomUUID(), role: "assistant", text: finalText }];
+        });
       } else if (event.event === "error") {
         setError(String(event.data.detail ?? "运行失败"));
       }
@@ -281,6 +302,8 @@ export function Workbench({ principal }: { principal: Principal }) {
                   return <ToolLine key={turn.id} text={turn.text} />;
                 }
                 const mine = turn.role === "user";
+                const streaming = turn.text.startsWith("\u0000stream");
+                const content = streaming ? turn.text.slice(7) : turn.text;
                 return (
                   <div key={turn.id} className={`flex ${mine ? "justify-end" : "justify-start"}`}>
                     <div
@@ -291,18 +314,20 @@ export function Workbench({ principal }: { principal: Principal }) {
                       }`}
                     >
                       {!mine && (
-                        <p className="mb-1 text-xs font-medium text-muted-foreground">Agent</p>
+                        <p className="mb-1 text-xs font-medium text-muted-foreground">
+                          Agent{streaming ? "（输出中…）" : ""}
+                        </p>
                       )}
                       {mine ? (
                         <p className="text-sm leading-6 whitespace-pre-wrap">{turn.text}</p>
                       ) : (
-                        <Markdown text={turn.text} />
+                        <Markdown text={content} />
                       )}
                     </div>
                   </div>
                 );
               })}
-              {busy && <TypingIndicator />}
+              {busy && !turns.some((t) => t.text.startsWith("\u0000stream")) && <TypingIndicator />}
               <div ref={scrollRef} />
             </div>
           </div>

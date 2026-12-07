@@ -9,6 +9,8 @@ class Settings(BaseSettings):
     database_url: str = "sqlite+aiosqlite:///./data/harness.db"
     auth_secret: str = "dev-only-change-me"
     model: str = "openai:gpt-5.5"
+    openai_api_key: str = ""  # via env OPENAI_API_KEY
+    openai_base_url: str = ""  # via env OPENAI_BASE_URL (OpenAI-compatible endpoints)
     sandbox_mode: str = "mock"  # mock | e2b
     e2b_domain: str | None = None
     mcp_oauth_client_id: str = "harness"

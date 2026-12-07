@@ -109,7 +109,7 @@ def test_agent_writes_and_reads_personal_skill(client, monkeypatch):
         }]),
         AIMessage(content="saved"),
     ]))
-    monkeypatch.setattr(harness, "build_model", lambda: model)
+    monkeypatch.setattr(harness, "build_model", lambda tenant_id=None: model)
 
     session = client.post("/api/sessions", json={"title": "personal"}, headers=member)
     session_id = session.json()["id"]
@@ -148,7 +148,7 @@ def test_last_wins_personal_overrides_shared(client, monkeypatch):
             AIMessage(content="done"),
         ]))
         monkeypatch.setattr(harness, "build_backend", lambda: sandbox.MockSandboxBackend())
-        monkeypatch.setattr(harness, "build_model", lambda: model)
+        monkeypatch.setattr(harness, "build_model", lambda tenant_id=None: model)
         session = client.post("/api/sessions", json={"title": "lw"}, headers=member)
         run = client.post(f"/api/sessions/{session.json()['id']}/runs",
                           json={"prompt": "read"}, headers=member)

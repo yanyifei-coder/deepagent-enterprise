@@ -1,7 +1,7 @@
 import json
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-from langchain_core.messages import ToolMessage
+from langchain_core.messages import AIMessageChunk, ToolMessage
 from langgraph.types import Command
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,6 +20,7 @@ class RunResult:
     approval_id: str | None = None
     command: str | None = None
     tool_outputs: list[str] | None = None
+    deltas: list[str] = field(default_factory=list)  # streamed token pieces
 
 
 def _interrupt_info(result: dict) -> dict | None:
@@ -96,10 +97,24 @@ async def run(db: AsyncSession, session: SessionRow, prompt: str, principal: Pri
             agent = build_agent(principal, tools=tools, interrupt_on=interrupt_on)
             config = {"configurable": {"thread_id": session.id}}
             known_ids = await _existing_tool_ids(agent, config)
-            result = await agent.ainvoke(
+            deltas: list[str] = []
+            result = None
+            async for mode, chunk in agent.astream(
                 {"messages": [{"role": "user", "content": prompt}]},
                 config=config,
-            )
+                stream_mode=["messages", "values"],
+            ):
+                if mode == "messages":
+                    message_chunk = chunk[0]
+                    if isinstance(message_chunk, AIMessageChunk) and message_chunk.content:
+                        piece = message_chunk.content if isinstance(message_chunk.content, str) else ""
+                        if piece:
+                            deltas.append(piece)
+                elif mode == "values":
+                    result = chunk
+            if result is None:
+                raise RuntimeError("agent stream ended without final state")
+            result["messages"] = result.get("messages", [])
             tool_outputs = _tool_outputs(result, known_ids)
             await _audit_tool_calls(db, session, principal, tool_log.get() or [])
 
@@ -134,6 +149,7 @@ async def run(db: AsyncSession, session: SessionRow, prompt: str, principal: Pri
                 return RunResult(
                     status="awaiting_approval", approval_id=approval.id,
                     command=info["command"] or None, tool_outputs=tool_outputs,
+                    deltas=deltas,
                 )
 
             await add_audit(
@@ -151,7 +167,8 @@ async def run(db: AsyncSession, session: SessionRow, prompt: str, principal: Pri
                 role="assistant", content=_final_text(result),
             )
             return RunResult(
-                status="completed", text=_final_text(result), tool_outputs=tool_outputs
+                status="completed", text=_final_text(result), tool_outputs=tool_outputs,
+                deltas=deltas,
             )
     finally:
         tool_log.reset(token)

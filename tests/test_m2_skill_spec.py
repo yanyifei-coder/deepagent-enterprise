@@ -131,7 +131,7 @@ def test_skill_scripts_reach_sandbox(client, monkeypatch):
     model = ScriptedModel(messages=iter([
         AIMessage(content="done"),
     ]))
-    monkeypatch.setattr(harness, "build_model", lambda: model)
+    monkeypatch.setattr(harness, "build_model", lambda tenant_id=None: model)
 
     session = client.post("/api/sessions", json={"title": "skill-sync"}, headers=member)
     session_id = session.json()["id"]
