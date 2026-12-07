@@ -5,6 +5,9 @@ import * as React from "react"
 import {
   Sidebar,
   SidebarContent,
+  SidebarGroup,
+  SidebarGroupContent,
+  SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
   SidebarMenuButton,
@@ -19,22 +22,29 @@ import {
   MessageSquareIcon,
 } from "lucide-react"
 
-const data = {
-  navMain: [
-    { title: "MCP 连接器", url: "#connectors", icon: <DatabaseIcon /> },
-    { title: "共享 Skills", url: "#skills", icon: <FileCodeIcon /> },
-    { title: "模型配置", url: "#model", icon: <KeyRoundIcon /> },
-    { title: "成员", url: "#members", icon: <UsersIcon /> },
-    { title: "审计日志", url: "#audit", icon: <ScrollTextIcon /> },
-  ],
-}
+export type AdminSection =
+  | "connectors"
+  | "skills"
+  | "model"
+  | "members"
+  | "audit"
 
-export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
-  const scrollTo = (url: string) => {
-    const id = url.replace("#", "")
-    document.getElementById(id)?.scrollIntoView({ behavior: "smooth" })
-  }
+const sections: { key: AdminSection; title: string; icon: React.ReactNode }[] = [
+  { key: "connectors", title: "MCP 连接器", icon: <DatabaseIcon /> },
+  { key: "skills", title: "共享 Skills", icon: <FileCodeIcon /> },
+  { key: "model", title: "模型配置", icon: <KeyRoundIcon /> },
+  { key: "members", title: "成员", icon: <UsersIcon /> },
+  { key: "audit", title: "审计日志", icon: <ScrollTextIcon /> },
+]
 
+export function AppSidebar({
+  active,
+  onSectionSelect,
+  ...props
+}: React.ComponentProps<typeof Sidebar> & {
+  active: AdminSection
+  onSectionSelect: (section: AdminSection) => void
+}) {
   return (
     <Sidebar collapsible="offcanvas" {...props}>
       <SidebarHeader>
@@ -53,29 +63,38 @@ export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
         </SidebarMenu>
       </SidebarHeader>
       <SidebarContent>
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton render={<a href="/" />}>
-              <MessageSquareIcon />
-              <span>返回工作台</span>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>
-        <SidebarMenu>
-          {data.navMain.map((item) => (
-            <SidebarMenuItem key={item.title}>
-              <SidebarMenuButton
-                tooltip={item.title}
-                render={
-                  <button type="button" className="w-full cursor-pointer" onClick={() => scrollTo(item.url)} />
-                }
-              >
-                {item.icon}
-                <span>{item.title}</span>
-              </SidebarMenuButton>
-            </SidebarMenuItem>
-          ))}
-        </SidebarMenu>
+        <SidebarGroup>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              <SidebarMenuItem>
+                <SidebarMenuButton render={<a href="/" />}>
+                  <MessageSquareIcon />
+                  <span>返回工作台</span>
+                </SidebarMenuButton>
+              </SidebarMenuItem>
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
+        <SidebarGroup>
+          <SidebarGroupLabel>后台功能</SidebarGroupLabel>
+          <SidebarGroupContent>
+            <SidebarMenu>
+              {sections.map((item) => (
+                <SidebarMenuItem key={item.key}>
+                  <SidebarMenuButton
+                    isActive={active === item.key}
+                    tooltip={item.title}
+                    onClick={() => onSectionSelect(item.key)}
+                    className="cursor-pointer"
+                  >
+                    {item.icon}
+                    <span>{item.title}</span>
+                  </SidebarMenuButton>
+                </SidebarMenuItem>
+              ))}
+            </SidebarMenu>
+          </SidebarGroupContent>
+        </SidebarGroup>
       </SidebarContent>
     </Sidebar>
   )

@@ -62,8 +62,15 @@ class NewSession(BaseModel):
     title: str = "New session"
 
 
+class RunAttachment(BaseModel):
+    id: str
+    type: str = "file"
+    name: str
+
+
 class RunRequest(BaseModel):
     prompt: str
+    attachments: list[RunAttachment] = []
 
 
 class DecisionRequest(BaseModel):
@@ -263,6 +270,10 @@ async def run_session(session_id: str, body: RunRequest, principal: Principal = 
                 outcome = await run(
                     db, session, body.prompt, principal,
                     on_delta=lambda piece: _emit_delta(emit, piece),
+                    attachments=[
+                        {"id": a.id, "type": a.type, "name": a.name}
+                        for a in body.attachments
+                    ],
                 )
                 for output in outcome.tool_outputs or []:
                     emit("tool.executed", {

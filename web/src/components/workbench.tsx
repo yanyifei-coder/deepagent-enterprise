@@ -59,7 +59,7 @@ type HarnessMessage = {
   /** 审批已决定的结果（历史回放） */
   approvalDecided?: "approve" | "reject" | null;
   /** 用户消息附件（UI 显示用） */
-  attachments?: { id: string; type: string; name: string }[];
+  attachments?: CompleteAttachment[];
 };
 
 type Session = {
@@ -189,6 +189,23 @@ function useHarnessRuntime(principal: Principal) {
                   ["approve", "reject"].includes(m.payload.decision)
                 ? (m.payload.decision as "approve" | "reject")
                 : null;
+          // 历史回放的附件：只有元数据（名字），内容不再保留
+          const replayAttachments = Array.isArray(m.payload.attachments)
+            ? (m.payload.attachments as { id: string; type: string; name: string }[]).map(
+                (a) => ({
+                  id: a.id,
+                  type: a.type,
+                  name: a.name,
+                  status: { type: "complete" as const },
+                  content: [
+                    {
+                      type: "text" as const,
+                      text: `[附件：${a.name}]`,
+                    },
+                  ],
+                }),
+              )
+            : undefined;
           return {
             id: m.id,
             role: m.role as HarnessMessage["role"],
@@ -218,6 +235,10 @@ function useHarnessRuntime(principal: Principal) {
                 ? (m.payload.actions as { name: string; args: Record<string, unknown> }[])
                 : undefined,
             approvalDecided: decided,
+            attachments:
+              m.role === "user" && replayAttachments?.length
+                ? replayAttachments
+                : undefined,
           };
         }),
       );
@@ -262,7 +283,10 @@ function useHarnessRuntime(principal: Principal) {
   );
 
   const runPrompt = useCallback(
-    async (prompt: string) => {
+    async (
+      prompt: string,
+      attachments?: { id: string; type: string; name: string }[],
+    ) => {
       const sid = sessionRef.current;
       if (!sid) throw new Error("no active session");
       const handle = (event: StreamEvent) => {
@@ -318,7 +342,7 @@ function useHarnessRuntime(principal: Principal) {
           setError(String(event.data.detail ?? "运行失败"));
         }
       };
-      await streamRun(sid, prompt, handle);
+      await streamRun(sid, prompt, handle, attachments);
     },
     [],
   );
@@ -340,17 +364,16 @@ function useHarnessRuntime(principal: Principal) {
           id: crypto.randomUUID(),
           role: "user",
           content: prompt,
-          attachments: attachments?.map((a) => ({
-            id: a.id,
-            type: a.type,
-            name: a.name,
-          })),
+          attachments,
         },
       ]);
 
       setIsRunning(true);
       try {
-        await runPrompt(prompt);
+        await runPrompt(
+          prompt,
+          attachments?.map((a) => ({ id: a.id, type: a.type, name: a.name })),
+        );
       } catch (err) {
         setError(String(err));
       } finally {

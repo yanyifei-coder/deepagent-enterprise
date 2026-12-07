@@ -156,6 +156,7 @@ export async function streamRun(
   sessionId: string,
   prompt: string,
   onEvent: (event: StreamEvent) => void,
+  attachments?: { id: string; type: string; name: string }[],
 ): Promise<void> {
   const response = await fetch(`/api/sessions/${sessionId}/runs`, {
     method: "POST",
@@ -163,7 +164,16 @@ export async function streamRun(
       "Content-Type": "application/json",
       ...(getToken() ? { Authorization: `Bearer ${getToken()}` } : {}),
     },
-    body: JSON.stringify({ prompt }),
+    body: JSON.stringify({
+      prompt,
+      ...(attachments?.length
+        ? {
+            attachments: attachments.map((a) => ({
+              id: a.id, type: a.type, name: a.name,
+            })),
+          }
+        : {}),
+    }),
   });
   if (!response.ok || !response.body) {
     throw new Error((await response.text()) || `请求失败：${response.status}`);

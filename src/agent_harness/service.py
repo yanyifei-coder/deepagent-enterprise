@@ -109,16 +109,19 @@ async def run(
     prompt: str,
     principal: Principal,
     on_delta: DeltaCallback | None = None,
+    attachments: list[dict] | None = None,
 ) -> RunResult:
     token = tool_log.set([])
     try:
         await add_audit(
             db, tenant_id=principal.tenant_id, user_id=principal.user_id,
-            session_id=session.id, event_type="run.started", payload={"prompt": prompt},
+            session_id=session.id, event_type="run.started",
+            payload={"prompt": prompt},
         )
         await add_message(
             db, tenant_id=principal.tenant_id, session_id=session.id,
             role="user", content=prompt,
+            payload={"attachments": attachments} if attachments else None,
         )
         async with connector_tools(principal, db) as (tools, risky):
             interrupt_on = {
