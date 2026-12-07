@@ -267,6 +267,14 @@ harness(:8001) 发起授权 → 用户 MCP 服务器(:8000) DCR → Gitee 登录
 - docker-compose：新增 `web` 服务（node:22-alpine，Next dev 挂载 `./web`，`API_BASE_URL` 指向 api）；api 增加 `AUTH_MODE`/`MCP_ALLOW_LOCAL` 环境变量；Docker 沙箱模式下挂载 `docker.sock`（文档标注安全边界：等于宿主 root 等价权限，仅限可信环境）。
 - CI：`.github/workflows/ci.yml`——后端 job（uv sync --extra docker、ruff、pytest，SQLite + mock 沙箱）与前端 job（npm ci + build）。
 
+## 21. M2-7 逐字流式输出
+
+- 后端 `service.run`：`agent.ainvoke` 改为 `agent.astream(stream_mode=["messages", "values"])`——`messages` 通道产出 `AIMessageChunk` 增量（deepagents/LangGraph 原生支持按 token 输出），`values` 通道拿最终 state；增量收集进 `RunResult.deltas`，最终文本/工具输出/审批逻辑不变。
+- SSE 协议新增 `message.delta` 事件（`{"text": piece}`），在 `run.started` 与 `tool.executed`/`run.completed` 之间按到达顺序发出；真模型下即逐字输出。
+- 前端 `workbench.tsx`：首个 delta 创建流式 assistant 气泡（署名"Agent（输出中…）"），后续 delta 追加；`run.completed` 用完整文本校准（处理流被打断的场景）；打字指示器只在尚无 delta 时显示。
+- 验证：SSE 事件序列断言 `run.started → message.delta×N → run.completed`（5 个 delta 的脚本模型）；全量 29 passed + 5 skipped，ruff 全过，前端构建通过。
+- 边界：delta 是到达顺序整段推送（非 token 级逐字动画）；工具调用期间无 delta（LLM 未产出），恢复后继续。
+
 
 ## 16. M2-1 Docker 沙箱后端
 
