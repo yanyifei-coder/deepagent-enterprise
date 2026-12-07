@@ -25,7 +25,11 @@ def client():
     database_url = __import__("os").environ.get("DATABASE_URL", "")
     if database_url.startswith("sqlite"):
         Path("data").mkdir(exist_ok=True)
-        Path("data/test.db").unlink(missing_ok=True)
+        try:
+            Path("data/test.db").unlink(missing_ok=True)
+        except OSError:
+            # sandboxed trash can fail; fall back to clearing rows below
+            pass
 
     with TestClient(app) as test_client:
         with SyncSessionFactory() as db:

@@ -64,7 +64,7 @@ def create_skill(client: TestClient, headers: dict, name: str = "demo-skill") ->
 
 def read_skill_via_agent(client: TestClient, session_id: str, headers: dict, monkeypatch) -> str:
     model = ScriptedModel(messages=iter([
-        tool_call("read_file", {"file_path": "/skills/tenant/demo-skill/SKILL.md"}),
+        tool_call("read_file", {"file_path": "/skills/shared/demo-skill/SKILL.md"}),
         AIMessage(content="done"),
     ]))
     monkeypatch.setattr(harness, "build_backend", lambda: sandbox.MockSandboxBackend())
@@ -111,14 +111,14 @@ def test_skill_backend_is_tenant_scoped_and_read_only(client):
 
     set_principal(Principal("tenant-a", "alice", "member"))
     own = DbSkillBackend()
-    assert [entry["path"] for entry in own.ls("/tenant/").entries] == ["/tenant/demo-skill"]
-    assert "Demo instructions" in own.read("/tenant/demo-skill/SKILL.md").file_data["content"]
+    assert [entry["path"] for entry in own.ls("/").entries] == ["/demo-skill"]
+    assert "Demo instructions" in own.read("/demo-skill/SKILL.md").file_data["content"]
 
     set_principal(Principal("tenant-b", "bob", "member"))
     other = DbSkillBackend()
-    assert other.ls("/tenant/").entries == []
-    assert other.read("/tenant/demo-skill/SKILL.md").error == "file_not_found"
-    assert other.write("/tenant/demo-skill/SKILL.md", "tampered").error
+    assert other.ls("/").entries == []
+    assert other.read("/demo-skill/SKILL.md").error == "file_not_found"
+    assert other.write("/demo-skill/SKILL.md", "tampered").error
 
     detail = client.get(f"/api/admin/skills/{package_id}", headers=admin).json()
     assert detail["files"]["SKILL.md"] == SKILL_MD

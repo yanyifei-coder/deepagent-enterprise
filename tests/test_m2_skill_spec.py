@@ -140,5 +140,5 @@ def test_skill_scripts_reach_sandbox(client, monkeypatch):
         json={"prompt": "run the demo skill"}, headers=member,
     )
     assert run.status_code == 200, run.text
-    assert "skills/demo-skill/SKILL.md" in seen_paths
-    assert "skills/demo-skill/scripts/hello.py" in seen_paths
+    assert "skills/shared/demo-skill/SKILL.md" in seen_paths
+    assert "skills/shared/demo-skill/scripts/hello.py" in seen_paths

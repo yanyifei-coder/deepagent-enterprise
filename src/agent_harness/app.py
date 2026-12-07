@@ -74,7 +74,7 @@ class MemberRequest(BaseModel):
 class SkillRequest(BaseModel):
     name: str
     description: str = ""
-    visibility: str = "tenant"
+    visibility: str = "shared"
     files: dict[str, str]
 
 
@@ -234,6 +234,9 @@ async def list_sessions(principal: Principal = Depends(auth)):
 @app.post("/api/sessions/{session_id}/runs")
 async def run_session(session_id: str, body: RunRequest, principal: Principal = Depends(auth)):
     async def events():
+        # The generator runs outside the request's context, so rebind the
+        # principal for skill backend owner resolution.
+        set_principal(principal)
         async with tenant_db(principal) as db:
             result = await db.execute(
                 select(SessionRow).where(
@@ -409,6 +412,26 @@ async def upsert_member(body: MemberRequest, principal: Principal = Depends(auth
     return {"user_id": body.user_id, "role": body.role}
 
 
+@app.get("/api/skills")
+async def my_skills(principal: Principal = Depends(auth)):
+    """Skills visible to the current user: shared layer + their personal layer."""
+    async with tenant_db(principal) as db:
+        result = await db.execute(
+            select(SkillPackage).where(
+                SkillPackage.tenant_id == principal.tenant_id,
+                SkillPackage.owner_user_id.is_(None) | (SkillPackage.owner_user_id == principal.user_id),
+            )
+        )
+        return [
+            {
+                "id": p.id, "name": p.name, "description": p.description,
+                "visibility": p.visibility, "status": p.status,
+                "owner_user_id": p.owner_user_id, "version": p.version,
+            }
+            for p in result.scalars()
+        ]
+
+
 @app.get("/api/admin/skills")
 async def list_skills(principal: Principal = Depends(auth)):
     require_role(principal, "tenant_admin", "platform_admin", "auditor")
@@ -427,7 +450,11 @@ async def list_skills(principal: Principal = Depends(auth)):
 
 @app.post("/api/admin/skills", status_code=201)
 async def create_skill(body: SkillRequest, principal: Principal = Depends(auth)):
-    require_role(principal, "tenant_admin", "platform_admin")
+    # Personal skills: any member may create their own; shared needs admin.
+    if body.visibility == "personal":
+        require_role(principal, "member", "project_admin", "tenant_admin", "platform_admin")
+    else:
+        require_role(principal, "tenant_admin", "platform_admin")
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,63}", body.name):
         raise HTTPException(status_code=400, detail="invalid skill name")
     if "SKILL.md" not in body.files:
@@ -439,9 +466,13 @@ async def create_skill(body: SkillRequest, principal: Principal = Depends(auth))
     if skill_errors:
         raise HTTPException(status_code=400, detail="; ".join(skill_errors))
     async with tenant_db(principal) as db:
+        owner = principal.user_id if body.visibility == "personal" else None
         exists = await db.execute(
             select(SkillPackage).where(
-                SkillPackage.tenant_id == principal.tenant_id, SkillPackage.name == body.name
+                SkillPackage.tenant_id == principal.tenant_id,
+                SkillPackage.name == body.name,
+                SkillPackage.owner_user_id.is_(None) if owner is None
+                else SkillPackage.owner_user_id == owner,
             )
         )
         if exists.scalar_one_or_none():
@@ -449,6 +480,7 @@ async def create_skill(body: SkillRequest, principal: Principal = Depends(auth))
         package = SkillPackage(
             tenant_id=principal.tenant_id, name=body.name,
             description=body.description, visibility=body.visibility,
+            owner_user_id=owner,
             status="draft", content_hash=_skill_hash(body.files),
         )
         db.add(package)
@@ -518,13 +550,27 @@ async def _set_skill_status(
 
 @app.post("/api/admin/skills/{package_id}/publish")
 async def publish_skill(package_id: str, principal: Principal = Depends(auth)):
-    require_role(principal, "tenant_admin", "platform_admin")
+    async with tenant_db(principal) as db:
+        package = await _get_skill(db, principal.tenant_id, package_id)
+        owns = (
+            package.visibility == "personal"
+            and package.owner_user_id == principal.user_id
+        )
+    require_role(principal, *(["member", "project_admin", "tenant_admin", "platform_admin"]
+                             if owns else ["tenant_admin", "platform_admin"]))
     return await _set_skill_status(package_id, "published", principal)
 
 
 @app.post("/api/admin/skills/{package_id}/unpublish")
 async def unpublish_skill(package_id: str, principal: Principal = Depends(auth)):
-    require_role(principal, "tenant_admin", "platform_admin")
+    async with tenant_db(principal) as db:
+        package = await _get_skill(db, principal.tenant_id, package_id)
+        owns = (
+            package.visibility == "personal"
+            and package.owner_user_id == principal.user_id
+        )
+    require_role(principal, *(["member", "project_admin", "tenant_admin", "platform_admin"]
+                             if owns else ["tenant_admin", "platform_admin"]))
     return await _set_skill_status(package_id, "draft", principal)
 
 

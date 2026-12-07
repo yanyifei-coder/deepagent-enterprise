@@ -98,12 +98,14 @@ class MemberRow(Base):
 
 class SkillPackage(Base):
     __tablename__ = "skill_packages"
-    __table_args__ = (UniqueConstraint("tenant_id", "name", name="uq_skill_tenant_name"),)
+    __table_args__ = (UniqueConstraint("tenant_id", "owner_user_id", "name",
+                                       name="uq_skill_tenant_owner_name"),)
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid4()))
     tenant_id: Mapped[str] = mapped_column(String, index=True)
     name: Mapped[str] = mapped_column(String, index=True)
     description: Mapped[str] = mapped_column(String)
-    visibility: Mapped[str] = mapped_column(String, default="tenant")
+    visibility: Mapped[str] = mapped_column(String, default="shared")  # shared | personal
+    owner_user_id: Mapped[str | None] = mapped_column(String, index=True, default=None)
     status: Mapped[str] = mapped_column(String, default="draft", index=True)
     version: Mapped[int] = mapped_column(default=1)
     content_hash: Mapped[str | None] = mapped_column(String, default=None)
@@ -211,7 +213,6 @@ RLS_TABLES = [
     "mcp_connectors",
     "mcp_grants",
 ]
-
 
 def _policy_sql(table: str) -> str:
     tenant_check = "tenant_id = current_setting('app.tenant_id', true)"

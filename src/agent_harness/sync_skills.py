@@ -33,7 +33,15 @@ class SkillSandboxSync(AgentMiddleware):
                     .all()
                 )
                 for row in rows:
-                    files.append((f"skills/{package.name}/{row.path}", row.content.encode()))
+                    files.append((f"skills/shared/{package.name}/{row.path}", row.content.encode()))
+            for package in published_packages(db, self._principal.tenant_id, self._principal.user_id):
+                rows = (
+                    db.query(SkillFile)
+                    .filter(SkillFile.package_id == package.id)
+                    .all()
+                )
+                for row in rows:
+                    files.append((f"skills/personal/{package.name}/{row.path}", row.content.encode()))
         return files
 
     def before_agent(self, state, runtime) -> dict | None:

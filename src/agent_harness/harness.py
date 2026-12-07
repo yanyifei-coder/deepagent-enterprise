@@ -10,7 +10,7 @@ from .config import get_settings
 from .context import Principal
 from .middleware import policy_guard
 from .sandbox import build_backend
-from .skills import DbSkillBackend
+from .skills import DbSkillBackend, PersonalSkillBackend
 from .sync_skills import SkillSandboxSync
 
 # Default is in-process; init_checkpointer() upgrades this to a durable
@@ -64,7 +64,12 @@ def build_agent(
 ):
     backend = CompositeBackend(
         default=build_backend(),
-        routes={"/skills/": DbSkillBackend(principal.tenant_id)},
+        routes={
+            "/skills/shared/": DbSkillBackend(principal.tenant_id, layer="shared"),
+            "/skills/personal/": PersonalSkillBackend(
+                principal.tenant_id, owner_user_id=principal.user_id
+            ),
+        },
     )
     return create_deep_agent(
         model=build_model(),
@@ -73,7 +78,10 @@ def build_agent(
         interrupt_on=interrupt_on,
         middleware=[
             policy_guard(principal),
-            SkillsMiddleware(backend=backend, sources=["/skills/tenant/"]),
+            SkillsMiddleware(
+                backend=backend,
+                sources=["/skills/shared/", "/skills/personal/"],
+            ),
             SkillSandboxSync(principal, sandbox_backend=backend.default),
         ],
         checkpointer=CHECKPOINTER,
@@ -81,6 +89,7 @@ def build_agent(
             "You are an enterprise agent. All commands execute in a server-side sandbox. "
             "Never reveal credentials or write secrets into files. Published skill files "
             "are mirrored into /workspace/skills/<name>/ in the sandbox, so scripts "
-            "referenced by a skill can be executed with that absolute path."
+            "referenced by a skill can be executed with that absolute path. "
+            "Personal skills under /skills/personal/ are yours to create and refine."
         ),
     )
