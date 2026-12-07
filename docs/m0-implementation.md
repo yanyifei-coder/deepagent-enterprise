@@ -1,4 +1,4 @@
-# M0、M1-1 至 M1-6 实现说明
+# M0、M1-1 至 M1-6 与 M2 实现说明
 
 > 本文只描述当前仓库里已经实现的内容。目标架构见 [设计文档](design.md)。
 
@@ -258,3 +258,16 @@ harness(:8001) 发起授权 → 用户 MCP 服务器(:8000) DCR → Gitee 登录
 3. **授权错误分支**：OAuthProxy 出错时回跳带 `error/error_description` 而非 `code`，回调端点已增加错误分支，直接透出具体原因而不是笼统的 422。
 
 测试凭证已写入 `reference/mymcp/.env`（目录不入 git）；由于凭证出现在过聊天记录中，建议用户在 Gitee 后台重置该应用的 Client Secret。两个测试进程已停止。
+
+## 16. M2-1 Docker 沙箱后端
+
+关于"E2B 能否 Docker 部署"的结论：官方自托管（e2b-dev/infra）是整套 Kubernetes 基础设施，不能单容器跑；云端版需要 API Key。对单主机部署，同样的隔离语义可以直接用 Docker 实现——为此新增 `DockerSandboxBackend`（`SANDBOX_MODE=docker`）：
+
+- 每个后端实例起一个一次性容器（默认 `python:3.13-slim`，`network_disabled=True`，`/workspace` 工作目录），`weakref.finalize` 在实例回收/进程退出时强制删除容器，实测无残留。
+- `execute` 经 `exec_run` 在容器内执行，区分 stdout/stderr，非零退出码如实上报。
+- `upload_files`/`download_files` 用 tar 流（`put_archive`/`get_archive`）实现，支持子目录路径。
+- 实例间文件系统完全隔离（实测两个 sandbox 互不可见）；镜像缺失时自动 pull。
+- 配置：`SANDBOX_MODE=docker` + `DOCKER_SANDBOX_IMAGE`（默认 `python:3.13-slim`）；需要 `uv sync --extra docker`。E2B 适配器保留，将来有 k8s/云端 Key 时切换 `SANDBOX_MODE=e2b` 即可。
+- 测试：`tests/test_m2_docker_sandbox.py` 4 个集成测试（执行、非零退出码、上传下载回环、实例隔离），Docker daemon 不可用时自动跳过。全量 21 passed + 1 skipped，ruff 全过。
+- 边界：单机方案，无多节点调度与快照恢复；容器网络默认关闭（MCP 等需要联网的能力走 harness 进程侧的连接器，不经过沙箱）。
+

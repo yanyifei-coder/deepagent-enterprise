@@ -17,6 +17,7 @@
 - M1-4：持久 checkpointer——`DATABASE_URL` 指向 Postgres 时自动切换 `AsyncPostgresSaver`，审批可跨进程恢复（已用两阶段脚本在独立进程间实测）；SQLite 保持内存回退。
 - M1-5：Postgres RLS——业务表 FORCE 行级安全，事务开始注入租户并降权到非超管角色，跨租户查询有专项断言。
 - M1-6：OIDC 企业登录——授权码 + PKCE + JWKS 验签，claims 映射租户/角色，`AUTH_MODE=dev|oidc` 切换。
+- M2-1：Docker 沙箱——`SANDBOX_MODE=docker`，每次执行在一次性容器内（网络隔离、自动清理），本机即可获得与 E2B 等价的隔离语义；E2B 适配器保留。
 
 SCIM 用户同步、SaaS 每租户 IdP 配置仍在后续阶段。
 
@@ -68,4 +69,11 @@ docker compose up --build
 ```bash
 uv sync --extra e2b
 SANDBOX_MODE=e2b E2B_DOMAIN=http://your-linux-host:3000 uv run uvicorn agent_harness.app:app
+```
+
+使用本机 Docker 沙箱（无需 Linux 主机或 API Key）：
+
+```bash
+uv sync --extra docker
+SANDBOX_MODE=docker uv run uvicorn agent_harness.app:app
 ```

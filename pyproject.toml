@@ -20,6 +20,7 @@ dependencies = [
 
 [project.optional-dependencies]
 e2b = ["e2b"]
+docker = ["docker"]
 
 [dependency-groups]
 dev = [

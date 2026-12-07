@@ -23,6 +23,8 @@ class Settings(BaseSettings):
     oidc_role_claim: str = "groups"
     oidc_role_mapping: str = "{}"  # JSON: {"<idp group>": "<harness role>"}
     mcp_allow_local: bool = False  # dev-only: allow localhost MCP servers
+    docker_sandbox_image: str = "python:3.13-slim"
+
 
 
 @lru_cache
