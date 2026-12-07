@@ -1,0 +1,61 @@
+# CNB 云原生配置：云原生开发环境 + CI 流水线
+# 文档：https://docs.cnb.cool/zh/workspaces/intro.html
+
+# ---------- 开发环境：仓库页面右上角「云原生开发」进入 ----------
+$:
+  vscode:
+    - docker:
+        image: docker.cnb.cool/images/environment/actions-runner:node22-python3.13
+        # 容器内跑 Docker 沙箱（SANDBOX_MODE=docker）需要 DinD
+        run:
+          privileged: true
+      services:
+        - vscode
+        - docker
+      stages:
+        - name: 安装依赖
+          script:
+            - cd /workspace/deepagent-enterprise 2>/dev/null || cd $(ls -d */ | head -1)
+            - uv sync --extra docker
+            - cd web && npm ci
+
+# ---------- CI：main 分支 push 时自动跑后端检查与前端构建 ----------
+main:
+  push:
+    - name: 后端 lint + 测试（mock 沙箱）
+      docker:
+        image: docker.cnb.cool/images/environment/actions-runner:node22-python3.13
+      stages:
+        - name: Install backend deps
+          script:
+            - pip install -q uv && uv sync --extra docker
+        - name: Lint
+          script: uv run ruff check src tests scripts
+        - name: Test
+          script: uv run pytest -q
+          env:
+            DATABASE_URL: sqlite+aiosqlite:///./data/test.db
+            SANDBOX_MODE: mock
+
+    - name: 前端构建
+      docker:
+        image: docker.cnb.cool/images/environment/actions-runner:node22-python3.13
+      stages:
+        - name: Install web deps
+          script: cd web && npm ci
+        - name: Build
+          script: cd web && npm run build
+
+# ---------- PR 流水线：合并请求同样跑检查 ----------
+"main:pr":
+  - name: 后端 lint + 测试（mock 沙箱）
+    docker:
+      image: docker.cnb.cool/images/environment/actions-runner:node22-python3.13
+    stages:
+      - name: Lint
+        script: pip install -q uv && uv sync --extra docker && uv run ruff check src tests scripts
+      - name: Test
+        script: uv run pytest -q
+        env:
+          DATABASE_URL: sqlite+aiosqlite:///./data/test.db
+          SANDBOX_MODE: mock
