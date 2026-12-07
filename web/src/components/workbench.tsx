@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useRef, useState, type ReactNode } from "react";
+import { useCallback, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -277,18 +277,9 @@ type Session = {
 export function Workbench({ principal }: { principal: Principal }) {
   const harness = useHarnessRuntime(principal);
 
-  // approval 消息 → 内联 ApprovalCard；其余交给 Thread 默认渲染
-  const renderNode = useCallback(
-    (message: HarnessMessage): ReactNode | undefined => {
-      if (message.role !== "approval") return undefined;
-      return <ApprovalTurn message={message} decide={harness.decide} />;
-    },
-    [harness.decide],
-  );
-
   return (
     <AssistantRuntimeProvider runtime={harness.runtime}>
-      <div className="grid gap-4 lg:grid-cols-[220px_minmax(0,1fr)]">
+      <div className="grid gap-4 lg:grid-cols-[230px_minmax(0,1fr)]">
         <aside className="lg:col-span-1">
           <Sidebar
             sessions={harness.sessions}
@@ -298,22 +289,15 @@ export function Workbench({ principal }: { principal: Principal }) {
             onSelect={(id) => void harness.selectSession(id)}
           />
         </aside>
-        <main className="flex min-h-[calc(100vh-2rem)] flex-col lg:col-span-1">
-          <div className="flex-1 overflow-y-auto px-4 pt-4" aria-live="polite">
-            <div className="mx-auto max-w-3xl">
-              <Thread />
-            </div>
+        <main className="flex h-[calc(100vh-7.5rem)] flex-col overflow-hidden rounded-xl border bg-card lg:col-span-1">
+          <div className="min-h-0 flex-1 overflow-hidden" aria-live="polite">
+            <Thread />
           </div>
           {harness.error && (
-            <p className="mx-auto max-w-3xl px-4 text-sm text-destructive" role="alert">
+            <p className="px-4 text-sm text-destructive" role="alert">
               {harness.error}
             </p>
           )}
-          <div className="bg-background px-4 pb-3 pt-2">
-            <div className="mx-auto max-w-3xl text-center text-xs text-muted-foreground">
-              Enter 发送 · Shift+Enter 换行 · 高危操作会在对话内弹出审批卡片
-            </div>
-          </div>
         </main>
       </div>
     </AssistantRuntimeProvider>
