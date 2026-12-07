@@ -64,6 +64,13 @@ const MarkdownTextImpl: FC<MarkdownTextProps> = ({
       components={markdownComponents}
       componentsByLanguage={stableComponentsByLanguage}
       defer
+      smooth={{
+        // 打字机追赶节奏：250ms 内排空积压，最长每 5ms 揭示一个字符，
+        // 每 50ms 提交一次渲染（避免逐 token 触发 markdown 重解析）
+        drainMs: 250,
+        maxCharIntervalMs: 5,
+        minCommitMs: 50,
+      }}
     />
   );
 };
