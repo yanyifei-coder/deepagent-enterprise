@@ -251,6 +251,8 @@ async def run_session(session_id: str, body: RunRequest, principal: Principal = 
                 return
             yield _sse("run.started", {"session_id": session_id})
             outcome = await run(db, session, body.prompt, principal)
+            # 只输出"最终回复轮"的 delta（deltas 与最终文本同源，逐字复现 run.completed 的 text）；
+            # 中间轮（工具调用决策）无文本 delta。工具输出在 completed 之前一次性给出。
             for piece in outcome.deltas:
                 yield _sse("message.delta", {"text": piece})
             for output in outcome.tool_outputs or []:

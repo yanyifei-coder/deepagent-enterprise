@@ -45,6 +45,26 @@ function toTurns(messages: Message[]): ChatTurn[] {
   return turns;
 }
 
+/** 相邻同角色 assistant 聊天轮合并为一段（流式/历史各一条时视觉上是一整段叙述）。 */
+function mergeAssistantRuns(turns: ChatTurn[]): ChatTurn[] {
+  const merged: ChatTurn[] = [];
+  for (const turn of turns) {
+    const prev = merged[merged.length - 1];
+    if (
+      turn.kind === "chat" && turn.role === "assistant" &&
+      prev && prev.kind === "chat" && prev.role === "assistant"
+    ) {
+      merged[merged.length - 1] = {
+        ...prev,
+        text: prev.text ? `${prev.text}\n\n${turn.text}` : turn.text,
+      };
+    } else {
+      merged.push(turn);
+    }
+  }
+  return merged;
+}
+
 function Markdown({ text }: { text: string }) {
   return (
     <div className="space-y-3 text-sm leading-6 [&_a]:text-primary [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:border-border [&_blockquote]:pl-3 [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-xs [&_h2]:mt-4 [&_h2]:text-base [&_h2]:font-semibold [&_h3]:mt-3 [&_h3]:font-semibold [&_li]:ml-4 [&_li]:list-disc [&_ol>li]:list-decimal [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-zinc-950 [&_pre]:p-3 [&_pre]:text-xs [&_pre_code]:bg-transparent [&_pre_code]:text-zinc-100 [&_table]:w-full [&_td]:border [&_td]:border-border [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:border-border [&_th]:px-2 [&_th]:py-1">
@@ -97,6 +117,9 @@ export function Workbench({ principal }: { principal: Principal }) {
   const [approvals, setApprovals] = useState<Approval[]>([]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  // 当前流式气泡的显式 id：delta 追加不依赖"最后一项"启发式，
+  // 避免 tool/system 消息插入或批处理时序导致的气泡分裂。
+  const streamTargetRef = useRef<string | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -129,7 +152,7 @@ export function Workbench({ principal }: { principal: Principal }) {
     scrollRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, busy]);
 
-  const turns = useMemo(() => toTurns(messages), [messages]);
+  const turns = useMemo(() => mergeAssistantRuns(toTurns(messages)), [messages]);
 
   const autoGrow = () => {
     const el = textareaRef.current;
@@ -164,22 +187,28 @@ export function Workbench({ principal }: { principal: Principal }) {
         const piece = String(event.data.text ?? "");
         if (!piece) return;
         setMessages((current) => {
-          const last = current[current.length - 1];
-          if (last && last.role === "assistant" && last.text.startsWith("\u0000stream")) {
-            const rest = last.text.slice(7);
-            const updated = [...current];
-            updated[updated.length - 1] = { ...last, text: rest + piece };
-            return updated;
+          const targetId = streamTargetRef.current;
+          if (targetId) {
+            const index = current.findIndex((m) => m.id === targetId);
+            if (index !== -1) {
+              const updated = [...current];
+              updated[index] = { ...current[index], text: current[index].text + piece };
+              return updated;
+            }
           }
-          // 首个 delta：插入流式占位气泡（\u0000stream 前缀标记 streaming 状态）
-          return [...current, { id: crypto.randomUUID(), role: "assistant", text: "\u0000stream" + piece }];
+          const newId = crypto.randomUUID();
+          streamTargetRef.current = newId;
+          return [...current, { id: newId, role: "assistant", text: piece }];
         });
       } else if (event.event === "tool.executed") {
+        // 工具输出终结当前流式气泡；后续 delta 开新气泡
+        streamTargetRef.current = null;
         setMessages((current) => [
           ...current,
           { id: crypto.randomUUID(), role: "tool", text: String(event.data.output ?? "") },
         ]);
       } else if (event.event === "approval.requested") {
+        streamTargetRef.current = null;
         setMessages((current) => [
           ...current,
           {
@@ -191,13 +220,16 @@ export function Workbench({ principal }: { principal: Principal }) {
         void refreshApprovals();
       } else if (event.event === "run.completed") {
         const finalText = String(event.data.text ?? "");
+        const targetId = streamTargetRef.current;
+        streamTargetRef.current = null;
         setMessages((current) => {
-          const last = current[current.length - 1];
-          // 流式气泡被 tool/system 消息打断后，completed 直接追加完整回复
-          if (last && last.role === "assistant" && last.text.startsWith("\u0000stream")) {
-            const updated = [...current];
-            updated[updated.length - 1] = { ...last, id: crypto.randomUUID(), text: finalText };
-            return updated;
+          if (targetId) {
+            const index = current.findIndex((m) => m.id === targetId);
+            if (index !== -1) {
+              const updated = [...current];
+              updated[index] = { ...current[index], text: finalText };
+              return updated;
+            }
           }
           return [...current, { id: crypto.randomUUID(), role: "assistant", text: finalText }];
         });
@@ -307,27 +339,23 @@ export function Workbench({ principal }: { principal: Principal }) {
                 return <ToolLine key={turn.id} text={turn.text} />;
               }
               const mine = turn.role === "user";
-              const streaming = turn.text.startsWith("\u0000stream");
-              const content = streaming ? turn.text.slice(7) : turn.text;
               if (mine) {
                 return (
                   <div key={turn.id} className="flex flex-col items-end">
                     <div className="max-w-[70%] rounded-2xl bg-chat-user-bubble px-4 py-2.5">
-                      <p className="text-sm leading-6 whitespace-pre-wrap">{content}</p>
+                      <p className="text-sm leading-6 whitespace-pre-wrap">{turn.text}</p>
                     </div>
                   </div>
                 );
               }
               return (
                 <div key={turn.id} className="flex flex-col">
-                  <p className="mb-1 text-xs font-medium text-muted-foreground">
-                    Agent{streaming ? "（输出中…）" : ""}
-                  </p>
-                  <Markdown text={content} />
+                  <p className="mb-1 text-xs font-medium text-muted-foreground">Agent</p>
+                  <Markdown text={turn.text} />
                 </div>
               );
             })}
-            {busy && !turns.some((t) => t.text.startsWith("\u0000stream")) && <TypingIndicator />}
+            {busy && <TypingIndicator />}
             <div ref={scrollRef} />
           </div>
         </div>
