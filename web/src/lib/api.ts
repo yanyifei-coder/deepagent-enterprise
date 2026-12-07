@@ -48,6 +48,14 @@ export type AuditEntry = {
   created_at: string;
 };
 
+export type ReplayMessage = {
+  id: string;
+  role: "user" | "assistant" | "tool" | "system";
+  content: string;
+  payload: Record<string, unknown>;
+  created_at: string;
+};
+
 export type StreamEvent = {
   event: string;
   data: Record<string, unknown>;
@@ -97,6 +105,7 @@ export const api = {
     }),
   me: () => request<Principal>("/api/me"),
   sessions: () => request<Session[]>("/api/sessions"),
+  messages: (sessionId: string) => request<ReplayMessage[]>(`/api/sessions/${sessionId}/messages`),
   createSession: (title: string) =>
     request<{ id: string; title: string }>("/api/sessions", {
       method: "POST",

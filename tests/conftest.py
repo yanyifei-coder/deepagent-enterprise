@@ -5,6 +5,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 TABLES = [
+    "messages",
     "approvals",
     "audit_events",
     "sessions",

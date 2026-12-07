@@ -43,6 +43,19 @@ class SessionRow(Base):
     )
 
 
+class MessageRow(Base):
+    __tablename__ = "messages"
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid4()))
+    tenant_id: Mapped[str] = mapped_column(String, index=True)
+    session_id: Mapped[str] = mapped_column(String, index=True)
+    role: Mapped[str] = mapped_column(String)  # user | assistant | tool | system
+    content: Mapped[str] = mapped_column(Text)
+    payload: Mapped[dict] = mapped_column(JSON, default=dict)  # tool outputs, approval refs
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), default=lambda: datetime.now(UTC)
+    )
+
+
 class AuditEvent(Base):
     __tablename__ = "audit_events"
     id: Mapped[str] = mapped_column(String, primary_key=True, default=lambda: str(uuid4()))
@@ -260,6 +273,30 @@ async def add_audit(
         event_type=event_type, payload=payload or {},
     ))
     await db.commit()
+
+
+async def add_message(
+    db: AsyncSession, *, tenant_id: str, session_id: str, role: str,
+    content: str, payload: dict | None = None,
+) -> MessageRow:
+    message = MessageRow(
+        tenant_id=tenant_id, session_id=session_id, role=role,
+        content=content, payload=payload or {},
+    )
+    db.add(message)
+    await db.commit()
+    return message
+
+
+async def list_messages(db: AsyncSession, tenant_id: str, session_id: str,
+                        limit: int = 500) -> list[MessageRow]:
+    result = await db.execute(
+        select(MessageRow)
+        .where(MessageRow.tenant_id == tenant_id, MessageRow.session_id == session_id)
+        .order_by(MessageRow.created_at)
+        .limit(limit)
+    )
+    return list(result.scalars())
 
 
 async def list_audit(db: AsyncSession, tenant_id: str, limit: int = 100) -> list[AuditEvent]:

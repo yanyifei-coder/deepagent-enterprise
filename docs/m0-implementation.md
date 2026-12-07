@@ -271,3 +271,12 @@ harness(:8001) 发起授权 → 用户 MCP 服务器(:8000) DCR → Gitee 登录
 - 测试：`tests/test_m2_docker_sandbox.py` 4 个集成测试（执行、非零退出码、上传下载回环、实例隔离），Docker daemon 不可用时自动跳过。全量 21 passed + 1 skipped，ruff 全过。
 - 边界：单机方案，无多节点调度与快照恢复；容器网络默认关闭（MCP 等需要联网的能力走 harness 进程侧的连接器，不经过沙箱）。
 
+## 17. M2-2 会话历史持久化
+
+- 新增 `messages` 表（tenant_id/session_id/role/content/payload/created_at，纳入 RLS）；每次运行的完整轨迹落库：用户 prompt → 工具输出（逐条）→ 审批请求/审批决定（system 消息，payload 带 approval_id）→ 最终回复（assistant）。
+- 回放 API：`GET /api/sessions/{id}/messages`，按租户 + 会话过滤（跨租户 404）；前端切换会话时自动拉取渲染，刷新/重启后对话现场恢复。
+- 前端 `workbench.tsx` 在 `sessionId` 变化时拉取历史；新运行期间仍走 SSE 实时追加。
+- 测试：`test_messages_persist_and_replay` 验证落库顺序（user → tool → assistant）、内容匹配、跨租户 404。全量 18 passed + 5 skipped，ruff 全过，前端构建通过。
+- 边界：运行中的 SSE 流与回放之间不做增量同步（切回会话即重新拉取）；消息表与 checkpointer 独立，checkpointer 服务于运行恢复，messages 服务于用户回放。
+
+

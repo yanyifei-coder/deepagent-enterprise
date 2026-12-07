@@ -156,3 +156,49 @@ def test_denied_command_is_blocked(client, monkeypatch):
     assert "run.completed" in body
     assert backend.calls == []
     assert client.get("/api/approvals", headers=headers).json() == []
+
+
+def test_messages_persist_and_replay(client, monkeypatch):
+    member = client.post("/api/auth/dev-login", json={
+        "tenant_id": "tenant-a", "user_id": "alice", "role": "member"})
+    member_headers = {"Authorization": f"Bearer {member.json()['token']}"}
+
+    class ScriptedModel(BaseChatModel):
+        messages: Any
+
+        @property
+        def _llm_type(self):
+            return "scripted"
+
+        def bind_tools(self, tools, **kwargs):
+            return self
+
+        def _generate(self, messages, stop=None, run_manager=None, **kwargs):
+            return ChatResult(generations=[ChatGeneration(message=next(self.messages))])
+
+        async def _agenerate(self, messages, stop=None, run_manager=None, **kwargs):
+            return self._generate(messages, stop, run_manager, **kwargs)
+
+    model = ScriptedModel(messages=iter([
+        AIMessage(content="", tool_calls=[{"name": "execute", "args": {"command": "ls"}, "id": "c1", "type": "tool_call"}]),
+        AIMessage(content="all done"),
+    ]))
+    monkeypatch.setattr(harness, "build_backend", lambda: sandbox.MockSandboxBackend())
+    monkeypatch.setattr(harness, "build_model", lambda: model)
+
+    session_id = client.post("/api/sessions", json={"title": "history"}, headers=member_headers).json()["id"]
+    run = client.post(f"/api/sessions/{session_id}/runs", json={"prompt": "list files"}, headers=member_headers)
+    assert run.status_code == 200
+
+    replay = client.get(f"/api/sessions/{session_id}/messages", headers=member_headers)
+    assert replay.status_code == 200, replay.text
+    roles = [m["role"] for m in replay.json()]
+    assert roles == ["user", "tool", "assistant"]
+    assert replay.json()[0]["content"] == "list files"
+    assert "mock sandbox executed: ls" in replay.json()[1]["content"]
+    assert replay.json()[2]["content"] == "all done"
+
+    other = client.post("/api/auth/dev-login", json={
+        "tenant_id": "tenant-b", "user_id": "bob", "role": "member"})
+    other_headers = {"Authorization": f"Bearer {other.json()['token']}"}
+    assert client.get(f"/api/sessions/{session_id}/messages", headers=other_headers).status_code == 404

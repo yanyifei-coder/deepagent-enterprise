@@ -18,6 +18,10 @@ import {
 
 type Message = { id: string; role: "user" | "assistant" | "tool" | "system"; text: string };
 
+function toMessages(replay: Awaited<ReturnType<typeof api.messages>>): Message[] {
+  return replay.map((m) => ({ id: m.id, role: m.role, text: m.content }));
+}
+
 export function Workbench({ principal }: { principal: Principal }) {
   const [sessions, setSessions] = useState<Session[]>([]);
   const [sessionId, setSessionId] = useState<string>("");
@@ -40,6 +44,14 @@ export function Workbench({ principal }: { principal: Principal }) {
     void api.sessions().then(setSessions).catch((err) => setError(String(err)));
     void refreshApprovals();
   }, [refreshApprovals]);
+
+  useEffect(() => {
+    if (!sessionId) return;
+    void api
+      .messages(sessionId)
+      .then((replay) => setMessages(toMessages(replay)))
+      .catch((err) => setError(String(err)));
+  }, [sessionId]);
 
   useEffect(() => {
     scrollRef.current?.scrollIntoView({ behavior: "smooth" });
@@ -139,7 +151,7 @@ export function Workbench({ principal }: { principal: Principal }) {
                   className="h-auto w-full justify-start truncate px-2 py-2 text-left"
                   onClick={() => {
                     setSessionId(session.id);
-                    setMessages([]);
+                    setMessages([]); // replay effect fetches persisted history
                   }}
                 >
                   {session.title}
@@ -158,9 +170,9 @@ export function Workbench({ principal }: { principal: Principal }) {
         <CardContent className="flex flex-1 flex-col gap-3">
           <ScrollArea className="h-[430px] rounded-md border p-3" aria-label="对话记录">
             <div className="space-y-3">
-              {messages.length === 0 && (
-                <p className="text-sm text-muted-foreground">选择或新建会话后输入任务。代码只在服务端沙箱执行。</p>
-              )}
+            {messages.length === 0 && (
+              <p className="text-sm text-muted-foreground">选择或新建会话后输入任务。代码只在服务端沙箱执行，历史消息已持久化。</p>
+            )}
               {messages.map((message) => (
                 <div key={message.id} className="rounded-md bg-muted/50 p-2 text-sm wrap-anywhere">
                   <Badge variant="outline" className="mr-2">{message.role}</Badge>

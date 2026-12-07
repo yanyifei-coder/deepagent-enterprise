@@ -18,6 +18,7 @@
 - M1-5：Postgres RLS——业务表 FORCE 行级安全，事务开始注入租户并降权到非超管角色，跨租户查询有专项断言。
 - M1-6：OIDC 企业登录——授权码 + PKCE + JWKS 验签，claims 映射租户/角色，`AUTH_MODE=dev|oidc` 切换。
 - M2-1：Docker 沙箱——`SANDBOX_MODE=docker`，每次执行在一次性容器内（网络隔离、自动清理），本机即可获得与 E2B 等价的隔离语义；E2B 适配器保留。
+- M2-2：会话历史持久化——每次运行的 prompt/工具输出/审批/回复落库，`GET /api/sessions/{id}/messages` 回放，前端刷新不再丢消息。
 
 SCIM 用户同步、SaaS 每租户 IdP 配置仍在后续阶段。
 
@@ -62,7 +63,7 @@ docker compose up --build
 
 - 租户隔离：应用层过滤 + Postgres RLS 双重防线（M1-5 已实现）；SQLite 开发态仅应用层过滤。
 - Checkpointer：Postgres 时为持久 `AsyncPostgresSaver`（审批可跨进程恢复），SQLite 时为进程内内存回退。
-- 前端是开发态工作台，消息历史只保存在浏览器当前页面，刷新后不恢复；真正的 E2B 沙箱（需要带 KVM 的 Linux 主机）尚未实现。MCP OAuth 令牌加密密钥来自开发环境的 `AUTH_SECRET`，生产需换 KMS。
+- 前端是开发态工作台，消息历史已持久化并支持刷新恢复；真正的 E2B 沙箱（需要带 KVM 的 Linux 主机）尚未实现。MCP OAuth 令牌加密密钥来自开发环境的 `AUTH_SECRET`，生产需换 KMS。
 
 使用自托管 E2B 时：
 

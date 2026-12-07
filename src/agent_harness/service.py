@@ -7,7 +7,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from .context import Principal
-from .db import ApprovalRow, SessionRow, add_audit
+from .db import ApprovalRow, SessionRow, add_audit, add_message
 from .harness import build_agent
 from .mcp import connector_tools
 from .middleware import tool_log
@@ -85,6 +85,10 @@ async def run(db: AsyncSession, session: SessionRow, prompt: str, principal: Pri
             db, tenant_id=principal.tenant_id, user_id=principal.user_id,
             session_id=session.id, event_type="run.started", payload={"prompt": prompt},
         )
+        await add_message(
+            db, tenant_id=principal.tenant_id, session_id=session.id,
+            role="user", content=prompt,
+        )
         async with connector_tools(principal, db) as (tools, risky):
             interrupt_on = {
                 name: {"allowed_decisions": ["approve", "reject"]} for name in risky
@@ -116,6 +120,17 @@ async def run(db: AsyncSession, session: SessionRow, prompt: str, principal: Pri
                         "command": info["command"], "actions": info["actions"],
                     },
                 )
+                await add_message(
+                    db, tenant_id=principal.tenant_id, session_id=session.id,
+                    role="system",
+                    content=info["command"] or info["actions"][0]["name"] if info["actions"] else "工具调用待审批",
+                    payload={"approval_id": approval.id, "kind": info["kind"]},
+                )
+                for output in tool_outputs:
+                    await add_message(
+                        db, tenant_id=principal.tenant_id, session_id=session.id,
+                        role="tool", content=output,
+                    )
                 return RunResult(
                     status="awaiting_approval", approval_id=approval.id,
                     command=info["command"] or None, tool_outputs=tool_outputs,
@@ -125,6 +140,15 @@ async def run(db: AsyncSession, session: SessionRow, prompt: str, principal: Pri
                 db, tenant_id=principal.tenant_id, user_id=principal.user_id,
                 session_id=session.id, event_type="run.completed",
                 payload={"text": _final_text(result)},
+            )
+            for output in tool_outputs:
+                await add_message(
+                    db, tenant_id=principal.tenant_id, session_id=session.id,
+                    role="tool", content=output,
+                )
+            await add_message(
+                db, tenant_id=principal.tenant_id, session_id=session.id,
+                role="assistant", content=_final_text(result),
             )
             return RunResult(
                 status="completed", text=_final_text(result), tool_outputs=tool_outputs
@@ -148,6 +172,12 @@ async def decide(
     await add_audit(
         db, tenant_id=principal.tenant_id, user_id=principal.user_id,
         session_id=approval.session_id, event_type="approval.decided",
+        payload={"approval_id": approval.id, "decision": decision},
+    )
+    await add_message(
+        db, tenant_id=principal.tenant_id, session_id=approval.session_id,
+        role="system",
+        content=f"审批已{'批准' if decision == 'approve' else '拒绝'}",
         payload={"approval_id": approval.id, "decision": decision},
     )
 
@@ -181,6 +211,15 @@ async def decide(
                 db, tenant_id=principal.tenant_id, user_id=principal.user_id,
                 session_id=session.id, event_type="run.completed",
                 payload={"text": text, "after_approval": approval.id},
+            )
+            for output in _tool_outputs(resumed, known_ids):
+                await add_message(
+                    db, tenant_id=principal.tenant_id, session_id=session.id,
+                    role="tool", content=output,
+                )
+            await add_message(
+                db, tenant_id=principal.tenant_id, session_id=session.id,
+                role="assistant", content=text,
             )
             return RunResult(
                 status="completed", text=text,

@@ -27,6 +27,7 @@ from .db import (
     add_audit,
     lifespan,
     list_audit,
+    list_messages,
     tenant_db,
 )
 from .security import issue_token, verify_token
@@ -254,6 +255,26 @@ async def run_session(session_id: str, body: RunRequest, principal: Principal = 
                 yield _sse("run.completed", {"text": outcome.text})
 
     return StreamingResponse(events(), media_type="text/event-stream")
+
+
+@app.get("/api/sessions/{session_id}/messages")
+async def session_messages(session_id: str, principal: Principal = Depends(auth)):
+    async with tenant_db(principal) as db:
+        result = await db.execute(
+            select(SessionRow).where(
+                SessionRow.id == session_id, SessionRow.tenant_id == principal.tenant_id
+            )
+        )
+        if result.scalar_one_or_none() is None:
+            raise HTTPException(status_code=404, detail="session not found")
+        messages = await list_messages(db, principal.tenant_id, session_id)
+        return [
+            {
+                "id": m.id, "role": m.role, "content": m.content,
+                "payload": m.payload, "created_at": m.created_at.isoformat(),
+            }
+            for m in messages
+        ]
 
 
 @app.get("/api/sessions/{session_id}/audit")
