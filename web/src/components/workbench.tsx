@@ -172,6 +172,16 @@ function useHarnessRuntime(principal: Principal) {
       setMessages(
         replay.map((m) => {
           const isApprovalish = m.role === "system";
+          // 后端带回的审批状态：pending / approve / reject
+          const status = m.payload.approval_status;
+          const decided =
+            status === "approve" || status === "reject"
+              ? (status as "approve" | "reject")
+              : isApprovalish &&
+                  typeof m.payload.decision === "string" &&
+                  ["approve", "reject"].includes(m.payload.decision)
+                ? (m.payload.decision as "approve" | "reject")
+                : null;
           return {
             id: m.id,
             role: m.role as HarnessMessage["role"],
@@ -200,12 +210,7 @@ function useHarnessRuntime(principal: Principal) {
               isApprovalish && Array.isArray(m.payload.actions)
                 ? (m.payload.actions as { name: string; args: Record<string, unknown> }[])
                 : undefined,
-            approvalDecided:
-              isApprovalish &&
-              typeof m.payload.decision === "string" &&
-              ["approve", "reject"].includes(m.payload.decision)
-                ? (m.payload.decision as "approve" | "reject")
-                : null,
+            approvalDecided: decided,
           };
         }),
       );
