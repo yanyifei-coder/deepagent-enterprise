@@ -1,6 +1,8 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -16,10 +18,75 @@ import {
   type StreamEvent,
 } from "@/lib/api";
 
-type Message = { id: string; role: "user" | "assistant" | "tool" | "system"; text: string };
+type Message = {
+  id: string;
+  role: "user" | "assistant" | "tool" | "system";
+  text: string;
+};
 
-function toMessages(replay: Awaited<ReturnType<typeof api.messages>>): Message[] {
-  return replay.map((m) => ({ id: m.id, role: m.role, text: m.content }));
+type ChatTurn = {
+  id: string;
+  kind: "chat" | "tool" | "system";
+  role: "user" | "assistant";
+  text: string;
+};
+
+function toTurns(messages: Message[]): ChatTurn[] {
+  const turns: ChatTurn[] = [];
+  for (const message of messages) {
+    if (message.role === "user" || message.role === "assistant") {
+      turns.push({ id: message.id, kind: "chat", role: message.role, text: message.text });
+    } else if (message.role === "tool") {
+      turns.push({ id: message.id, kind: "tool", role: "assistant", text: message.text });
+    } else {
+      turns.push({ id: message.id, kind: "system", role: "assistant", text: message.text });
+    }
+  }
+  return turns;
+}
+
+function Markdown({ text }: { text: string }) {
+  return (
+    <div className="space-y-2 text-sm leading-6 [&_a]:underline [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:py-0.5 [&_code]:font-mono [&_code]:text-xs [&_h2]:mt-3 [&_h2]:text-base [&_h2]:font-semibold [&_li]:ml-4 [&_li]:list-disc [&_ol>li]:list-decimal [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-zinc-950 [&_pre]:p-3 [&_pre]:text-xs [&_pre_code]:bg-transparent [&_pre_code]:text-zinc-100 [&_table]:w-full [&_td]:border [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:px-2 [&_th]:py-1">
+      <ReactMarkdown remarkPlugins={[remarkGfm]}>{text}</ReactMarkdown>
+    </div>
+  );
+}
+
+function ToolLine({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  const firstLine = text.split("\n")[0] ?? "";
+  const isSandbox = text.startsWith("mock sandbox executed");
+  return (
+    <div className="ml-8 border-l-2 border-muted-foreground/20 pl-3">
+      <button
+        type="button"
+        className="flex max-w-full cursor-pointer items-center gap-2 text-xs text-muted-foreground transition-colors duration-200 hover:text-foreground"
+        onClick={() => setOpen(!open)}
+        aria-expanded={open}
+      >
+        <span aria-hidden>{open ? "▾" : "▸"}</span>
+        <span className="shrink-0">{isSandbox ? "沙箱执行" : "工具调用"}</span>
+        <span className="truncate font-mono">{firstLine.slice(0, 80)}</span>
+      </button>
+      {open && (
+        <pre className="mt-1 overflow-x-auto rounded bg-zinc-950 p-2 text-xs text-zinc-100">
+          {text}
+        </pre>
+      )}
+    </div>
+  );
+}
+
+function TypingIndicator() {
+  return (
+    <div className="mr-auto flex items-center gap-1 rounded-2xl rounded-bl-sm bg-secondary px-4 py-3">
+      <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground/70 [animation-delay:0ms]" />
+      <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground/70 [animation-delay:150ms]" />
+      <span className="h-1.5 w-1.5 animate-bounce rounded-full bg-muted-foreground/70 [animation-delay:300ms]" />
+      <span className="ml-2 text-xs text-muted-foreground">Agent 正在执行</span>
+    </div>
+  );
 }
 
 export function Workbench({ principal }: { principal: Principal }) {
@@ -31,6 +98,7 @@ export function Workbench({ principal }: { principal: Principal }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
   const refreshApprovals = useCallback(async () => {
     try {
@@ -49,13 +117,26 @@ export function Workbench({ principal }: { principal: Principal }) {
     if (!sessionId) return;
     void api
       .messages(sessionId)
-      .then((replay) => setMessages(toMessages(replay)))
+      .then((replay) =>
+        setMessages(
+          replay.map((m) => ({ id: m.id, role: m.role, text: m.content })),
+        ),
+      )
       .catch((err) => setError(String(err)));
   }, [sessionId]);
 
   useEffect(() => {
     scrollRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [messages]);
+  }, [messages, busy]);
+
+  const turns = useMemo(() => toTurns(messages), [messages]);
+
+  const autoGrow = () => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  };
 
   const createSession = async () => {
     try {
@@ -73,6 +154,7 @@ export function Workbench({ principal }: { principal: Principal }) {
     if (!sessionId || !prompt.trim() || busy) return;
     const text = prompt.trim();
     setPrompt("");
+    if (textareaRef.current) textareaRef.current.style.height = "auto";
     setBusy(true);
     setError("");
     setMessages((current) => [...current, { id: crypto.randomUUID(), role: "user", text }]);
@@ -81,7 +163,7 @@ export function Workbench({ principal }: { principal: Principal }) {
       if (event.event === "tool.executed") {
         setMessages((current) => [
           ...current,
-          { id: crypto.randomUUID(), role: "tool", text: `工具输出：${String(event.data.output ?? "")}` },
+          { id: crypto.randomUUID(), role: "tool", text: String(event.data.output ?? "") },
         ]);
       } else if (event.event === "approval.requested") {
         setMessages((current) => [
@@ -142,7 +224,7 @@ export function Workbench({ principal }: { principal: Principal }) {
           </Button>
         </CardHeader>
         <CardContent>
-          <ScrollArea className="h-[520px]">
+          <ScrollArea className="h-[560px]">
             <div className="space-y-1" role="list" aria-label="会话列表">
               {sessions.map((session) => (
                 <Button
@@ -163,42 +245,100 @@ export function Workbench({ principal }: { principal: Principal }) {
         </CardContent>
       </Card>
 
-      <Card className="flex min-h-[600px] flex-col lg:col-span-1">
+      <Card className="flex min-h-[640px] flex-col lg:col-span-1">
         <CardHeader className="py-4">
-          <CardTitle className="text-sm">运行 Agent</CardTitle>
+          <CardTitle className="text-sm">
+            对话{sessionId ? "" : "（先选择或新建会话）"}
+          </CardTitle>
         </CardHeader>
         <CardContent className="flex flex-1 flex-col gap-3">
-          <ScrollArea className="h-[430px] rounded-md border p-3" aria-label="对话记录">
-            <div className="space-y-3">
-            {messages.length === 0 && (
-              <p className="text-sm text-muted-foreground">选择或新建会话后输入任务。代码只在服务端沙箱执行，历史消息已持久化。</p>
+          <div
+            className="flex-1 overflow-y-auto rounded-md border bg-background p-4"
+            aria-label="对话记录"
+            aria-live="polite"
+          >
+            {turns.length === 0 && !busy && (
+              <div className="flex h-full min-h-[420px] flex-col items-center justify-center gap-2 text-center">
+                <p className="text-sm text-muted-foreground">选择或新建会话，向 Agent 描述任务</p>
+                <p className="text-xs text-muted-foreground">
+                  代码只在服务端沙箱执行 · 高危操作需审批 · 历史已持久化
+                </p>
+              </div>
             )}
-              {messages.map((message) => (
-                <div key={message.id} className="rounded-md bg-muted/50 p-2 text-sm wrap-anywhere">
-                  <Badge variant="outline" className="mr-2">{message.role}</Badge>
-                  {message.text}
-                </div>
-              ))}
+            <div className="space-y-4">
+              {turns.map((turn) => {
+                if (turn.kind === "system") {
+                  return (
+                    <div
+                      key={turn.id}
+                      className="mx-auto w-fit rounded-full border border-amber-500/30 bg-amber-500/10 px-3 py-1 text-xs text-amber-700 dark:text-amber-400"
+                    >
+                      {turn.text}
+                    </div>
+                  );
+                }
+                if (turn.kind === "tool") {
+                  return <ToolLine key={turn.id} text={turn.text} />;
+                }
+                const mine = turn.role === "user";
+                return (
+                  <div key={turn.id} className={`flex ${mine ? "justify-end" : "justify-start"}`}>
+                    <div
+                      className={`max-w-[85%] rounded-2xl px-4 py-2.5 ${
+                        mine
+                          ? "rounded-br-sm bg-primary text-primary-foreground"
+                          : "rounded-bl-sm bg-secondary"
+                      }`}
+                    >
+                      {!mine && (
+                        <p className="mb-1 text-xs font-medium text-muted-foreground">Agent</p>
+                      )}
+                      {mine ? (
+                        <p className="text-sm leading-6 whitespace-pre-wrap">{turn.text}</p>
+                      ) : (
+                        <Markdown text={turn.text} />
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+              {busy && <TypingIndicator />}
               <div ref={scrollRef} />
             </div>
-          </ScrollArea>
+          </div>
           {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
-          <div className="flex gap-2">
+          <div className="flex items-end gap-2 rounded-2xl border p-2 transition-colors duration-200 focus-within:ring-1 focus-within:ring-ring">
             <Textarea
+              ref={textareaRef}
               aria-label="任务描述"
-              placeholder="描述任务，例如：在沙箱里运行 python script.py"
+              placeholder="描述任务…（Enter 发送，Shift+Enter 换行）"
               value={prompt}
-              onChange={(event) => setPrompt(event.target.value)}
+              rows={1}
+              className="max-h-40 resize-none border-0 shadow-none focus-visible:ring-0"
+              onChange={(event) => {
+                setPrompt(event.target.value);
+                autoGrow();
+              }}
               onKeyDown={(event) => {
-                if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) void send();
+                if (event.key === "Enter" && !event.shiftKey) {
+                  event.preventDefault();
+                  void send();
+                }
               }}
               disabled={!sessionId || busy}
             />
-            <Button onClick={() => void send()} disabled={!sessionId || busy || !prompt.trim()}>
-              {busy ? "运行中" : "发送"}
+            <Button
+              size="sm"
+              className="shrink-0"
+              onClick={() => void send()}
+              disabled={!sessionId || busy || !prompt.trim()}
+            >
+              {busy ? "运行中…" : "发送"}
             </Button>
           </div>
-          <p className="text-xs text-muted-foreground">Ctrl/⌘ + Enter 发送。当前仅展示本次会话内的消息。</p>
+          <p className="text-xs text-muted-foreground">
+            Enter 发送 · Shift+Enter 换行 · 高危操作会出现在右侧待审批面板
+          </p>
         </CardContent>
       </Card>
 
@@ -212,55 +352,53 @@ export function Workbench({ principal }: { principal: Principal }) {
             {approvals.length === 0 && <p className="text-sm text-muted-foreground">没有待审批操作</p>}
             {approvals.map((approval) => {
               const actions = approval.payload.actions ?? [];
-              const argsText = (action: { name?: string; args?: Record<string, unknown> }) =>
-                action.args ? JSON.stringify(action.args, null, 2) : "";
               return (
-              <div key={approval.id} className="rounded-md border p-3 text-sm">
-                <div className="flex items-center gap-2">
-                  <Badge variant={approval.kind === "command" ? "destructive" : "secondary"}>
-                    {approval.kind === "command" ? "命令" : "工具"}
-                  </Badge>
-                  <span className="text-xs text-muted-foreground">
-                    {approval.session_id ? `会话 ${approval.session_id.slice(0, 8)}` : ""}
-                  </span>
-                </div>
-                {approval.command && (
-                  <pre className="mt-2 rounded bg-muted/60 p-2 text-xs wrap-anywhere whitespace-pre-wrap">
-                    {approval.command}
-                  </pre>
-                )}
-                {actions.length > 0 && (
-                  <div className="mt-2 space-y-2">
-                    {actions.map((action, index) => (
-                      <div key={index} className="rounded bg-muted/60 p-2">
-                        <p className="font-mono text-xs">{action.name}</p>
-                        {action.args && Object.keys(action.args).length > 0 && (
-                          <pre className="mt-1 text-xs wrap-anywhere whitespace-pre-wrap">
-                            {argsText(action)}
-                          </pre>
-                        )}
-                      </div>
-                    ))}
+                <div key={approval.id} className="rounded-md border p-3 text-sm">
+                  <div className="flex items-center gap-2">
+                    <Badge variant={approval.kind === "command" ? "destructive" : "secondary"}>
+                      {approval.kind === "command" ? "命令" : "工具"}
+                    </Badge>
+                    <span className="text-xs text-muted-foreground">
+                      {approval.session_id ? `会话 ${approval.session_id.slice(0, 8)}` : ""}
+                    </span>
                   </div>
-                )}
-                <div className="mt-3 flex gap-2">
-                  <Button
-                    size="sm"
-                    aria-label={`批准 ${approval.id}`}
-                    onClick={() => void decide(approval, "approve")}
-                  >
-                    批准
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    aria-label={`拒绝 ${approval.id}`}
-                    onClick={() => void decide(approval, "reject")}
-                  >
-                    拒绝
-                  </Button>
+                  {approval.command && (
+                    <pre className="mt-2 rounded bg-muted/60 p-2 text-xs wrap-anywhere whitespace-pre-wrap">
+                      {approval.command}
+                    </pre>
+                  )}
+                  {actions.length > 0 && (
+                    <div className="mt-2 space-y-2">
+                      {actions.map((action, index) => (
+                        <div key={index} className="rounded bg-muted/60 p-2">
+                          <p className="font-mono text-xs">{action.name}</p>
+                          {action.args && Object.keys(action.args).length > 0 && (
+                            <pre className="mt-1 text-xs wrap-anywhere whitespace-pre-wrap">
+                              {JSON.stringify(action.args, null, 2)}
+                            </pre>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  <div className="mt-3 flex gap-2">
+                    <Button
+                      size="sm"
+                      aria-label={`批准 ${approval.id}`}
+                      onClick={() => void decide(approval, "approve")}
+                    >
+                      批准
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      aria-label={`拒绝 ${approval.id}`}
+                      onClick={() => void decide(approval, "reject")}
+                    >
+                      拒绝
+                    </Button>
+                  </div>
                 </div>
-              </div>
               );
             })}
           </div>
