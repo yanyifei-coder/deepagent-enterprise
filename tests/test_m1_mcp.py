@@ -109,9 +109,16 @@ def test_oauth_authorize_callback_and_encrypted_storage(client, monkeypatch):
     assert "code_challenge=" in authorize_url
     state = unquote(authorize_url.split("state=")[1].split("&")[0])
 
-    callback = client.get("/api/mcp/oauth/callback", params={"code": "auth-code", "state": state})
-    assert callback.status_code == 200, callback.text
-    assert callback.json()["connector_id"] == connector_id
+    callback = client.get(
+        "/api/mcp/oauth/callback",
+        params={"code": "auth-code", "state": state},
+        follow_redirects=False,
+    )
+    # 回调完成改为 302 跳回前端落地页（TestClient 不跟随外部重定向）
+    assert callback.status_code == 302, callback.text
+    location = callback.headers["location"]
+    assert "mcp_oauth=connected" in location
+    assert f"connector={connector_id}" in location
 
     with SyncSessionFactory() as db:
         grant = db.execute(select(McpGrant)).scalar_one()

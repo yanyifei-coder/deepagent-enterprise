@@ -20,6 +20,7 @@ dependencies = [
     { name = "fastapi" },
     { name = "httpx" },
     { name = "langchain", extra = ["mcp"] },
+    { name = "langchain-deepseek" },
     { name = "langchain-openai" },
     { name = "langgraph-checkpoint-postgres" },
     { name = "psycopg", extra = ["binary"] },
@@ -53,6 +54,7 @@ requires-dist = [
     { name = "fastapi" },
     { name = "httpx" },
     { name = "langchain", extras = ["mcp"], specifier = ">=1.4,<2" },
+    { name = "langchain-deepseek", specifier = ">=1.2.1" },
     { name = "langchain-openai" },
     { name = "langgraph-checkpoint-postgres" },
     { name = "psycopg", extras = ["binary"] },
@@ -1245,6 +1247,19 @@ dependencies = [
 sdist = { url = "https://mirrors.aliyun.com/pypi/packages/a7/3b/bcc53ad5e7856c81f91c3ade8ec096141a1d48c14020ce222f5ce9aa074d/langchain_core-1.9.1.tar.gz", hash = "sha256:7b830cf7df69d154789e3b478d1218499fe13d330962121bbe8401551ddebc77" }
 wheels = [
     { url = "https://mirrors.aliyun.com/pypi/packages/1c/4f/19105ec2f6afac175bec529503dd190f0d4c7fe1bf9204a07d503e792721/langchain_core-1.9.1-py3-none-any.whl", hash = "sha256:e23990cb49cc5c0a608e635b69c9580f6a8f99dfe3d27e2722fac3e1afe65ff5" },
+]
+
+[[package]]
+name = "langchain-deepseek"
+version = "1.2.1"
+source = { registry = "https://mirrors.aliyun.com/pypi/simple" }
+dependencies = [
+    { name = "langchain-core" },
+    { name = "langchain-openai" },
+]
+sdist = { url = "https://mirrors.aliyun.com/pypi/packages/14/ea/61a0ab4a9dd842cb101aa1dd34789b486465b1c29e7b36260e086be0bac0/langchain_deepseek-1.2.1.tar.gz", hash = "sha256:9af0e5e5834368fa6f822b07afe2bb2c7acaa8cfdbe96db0a64794aed6358958" }
+wheels = [
+    { url = "https://mirrors.aliyun.com/pypi/packages/26/2e/122308d39c585ea58408431ce1136f0cdb82bd1b7189ea215038c4e835d0/langchain_deepseek-1.2.1-py3-none-any.whl", hash = "sha256:8456346b9e6d05b3419e32ca853a35feedb63d697f07f6e4d8af2764e76b73ac" },
 ]
 
 [[package]]

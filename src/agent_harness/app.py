@@ -252,6 +252,9 @@ async def run_session(session_id: str, body: RunRequest, principal: Principal = 
     async def execute() -> None:
         # The agent run happens in a background task so token deltas can be
         # streamed to the client as they arrive instead of after completion.
+        async def emit_thinking(piece: str) -> None:
+            emit("thinking.delta", {"text": piece})
+
         try:
             # The generator runs outside the request's context, so rebind the
             # principal for skill backend owner resolution.
@@ -270,6 +273,7 @@ async def run_session(session_id: str, body: RunRequest, principal: Principal = 
                 outcome = await run(
                     db, session, body.prompt, principal,
                     on_delta=lambda piece: _emit_delta(emit, piece),
+                    on_thinking=emit_thinking,
                     attachments=[
                         {"id": a.id, "type": a.type, "name": a.name}
                         for a in body.attachments
@@ -933,7 +937,12 @@ async def oauth_callback(
             db, tenant_id=tenant_id, user_id=user_id,
             event_type="mcp.oauth.connected", payload={"connector_id": connector.id},
         )
-    return {"status": "connected", "connector_id": connector.id}
+        status = "connected"
+    # 授权完成落地页：把用户带回前端并携带结果，而不是裸 JSON
+    from .config import get_settings
+
+    target = f"{get_settings().web_origin}/?mcp_oauth={status}&connector={connector.id}"
+    return RedirectResponse(target, status_code=302)
 
 
 @app.post("/api/mcp/connectors/{connector_id}/disconnect")

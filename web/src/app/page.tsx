@@ -1,14 +1,15 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { MySkills } from "@/components/my-skills";
 import { Workbench } from "@/components/workbench";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { api, clearToken, getToken, setToken, type Principal } from "@/lib/api";
+import { api, clearToken, getToken, setToken, type Connector, type Principal } from "@/lib/api";
 
 export default function Home() {
   const [principal, setPrincipal] = useState<Principal | null>(null);
@@ -16,10 +17,34 @@ export default function Home() {
   const [authMode, setAuthMode] = useState<{ mode: string; sso_enabled: boolean } | null>(null);
   const [form, setForm] = useState({ tenant_id: "tenant-a", user_id: "alice", role: "member" });
   const [error, setError] = useState("");
+  const [mcpNotice, setMcpNotice] = useState<string | null>(null);
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const loginCode = params.get("login_code");
+    // MCP OAuth 回调跳回：提示授权结果并清理 URL（Promise 微任务中触发，避免级联渲染）
+    const mcpOauth = params.get("mcp_oauth");
+    const urlCleanup = () => {
+      if (params.toString()) {
+        window.history.replaceState(null, "", `${window.location.pathname}?${params.toString()}`);
+      } else {
+        window.history.replaceState(null, "", window.location.pathname);
+      }
+    };
+    if (mcpOauth) {
+      void Promise.resolve().then(() => {
+        setMcpNotice(
+          mcpOauth === "connected"
+            ? "MCP 连接器授权成功，工具已可在对话中使用。"
+            : "MCP 连接器授权未完成，请重试。",
+        );
+        params.delete("mcp_oauth");
+        params.delete("connector");
+        urlCleanup();
+      });
+    } else {
+      urlCleanup();
+    }
     const boot = async () => {
       try {
         const config = await api.authConfig();
@@ -121,6 +146,19 @@ export default function Home() {
         <header className="flex items-center justify-between gap-4 pb-4">
           <h1 className="text-lg font-semibold tracking-tight">Agent Harness</h1>
           <div className="flex items-center gap-3">
+            {mcpNotice && (
+              <span className="rounded-md bg-muted px-2.5 py-1 text-xs text-foreground" role="status">
+                {mcpNotice}
+                <button
+                  type="button"
+                  className="ms-2 text-muted-foreground hover:text-foreground"
+                  aria-label="关闭提示"
+                  onClick={() => setMcpNotice(null)}
+                >
+                  ✕
+                </button>
+              </span>
+            )}
             <span className="text-sm text-muted-foreground">
               {principal.user_id}（{principal.role}）
             </span>
@@ -135,6 +173,7 @@ export default function Home() {
           <TabsList>
             <TabsTrigger value="workbench">工作台</TabsTrigger>
             <TabsTrigger value="skills">我的 Skills</TabsTrigger>
+            <TabsTrigger value="connectors">MCP 连接</TabsTrigger>
             {isAdmin && (
               <a href="/dashboard" className="inline-flex items-center px-2 py-1 text-sm text-muted-foreground transition-colors hover:text-foreground">
                 管理后台 ↗
@@ -143,8 +182,97 @@ export default function Home() {
           </TabsList>
           <TabsContent value="workbench" className="mt-4 h-[calc(100%-3.5rem)]"><Workbench principal={principal} /></TabsContent>
           <TabsContent value="skills"><MySkills /></TabsContent>
+          <TabsContent value="connectors"><MyConnectors isAdmin={isAdmin} /></TabsContent>
         </Tabs>
       </div>
     </main>
+  );
+}
+
+/** 用户自己的 MCP 连接器：连接 / 撤销授权（普通 member 也可用） */
+function MyConnectors({ isAdmin }: { isAdmin: boolean }) {
+  const [mine, setMine] = useState<Connector[]>([]);
+  const [error, setError] = useState("");
+
+  // 挂载时拉取连接器列表；setState 在 Promise 回调中触发
+  useEffect(() => {
+    void Promise.resolve().then(async () => {
+      try {
+        setMine(await api.myConnectors());
+        setError("");
+      } catch (err) {
+        setError(String(err));
+      }
+    });
+  }, []);
+
+  const refresh = useCallback(async () => {
+    try {
+      setMine(await api.myConnectors());
+      setError("");
+    } catch (err) {
+      setError(String(err));
+    }
+  }, []);
+
+  const authorize = (id: string) => {
+    void Promise.resolve().then(async () => {
+      try {
+        const { authorize_url } = await api.authorizeConnector(id);
+        window.location.href = authorize_url;
+      } catch (err) {
+        setError(String(err));
+      }
+    });
+  };
+
+  return (
+    <div className="mx-auto max-w-3xl space-y-3 p-1">
+      <p className="text-sm text-muted-foreground">
+        连接企业注册的 MCP 服务器后，其工具会出现在你的对话中；高危工具执行前需要你审批。
+        {isAdmin && " 连接器的注册与启停在管理后台维护。"}
+      </p>
+      {error && <p className="text-sm text-destructive" role="alert">{error}</p>}
+      {mine.length === 0 && (
+        <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">
+          暂无可用的 MCP 连接器。请联系管理员在管理后台注册。
+        </p>
+      )}
+      <div className="grid gap-3 sm:grid-cols-2">
+        {mine.map((connector) => (
+          <Card key={connector.id}>
+            <CardHeader className="pb-2">
+              <CardTitle className="flex items-center justify-between text-base">
+                {connector.name}
+                <Badge variant={connector.connected ? "default" : "secondary"}>
+                  {connector.connected ? "已连接" : "未连接"}
+                </Badge>
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3">
+              <p className="truncate text-xs text-muted-foreground">{connector.url}</p>
+              {connector.connected ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="cursor-pointer"
+                  onClick={() => void api.disconnectConnector(connector.id).then(refresh).catch((err) => setError(String(err)))}
+                >
+                  撤销授权
+                </Button>
+              ) : connector.auth_mode === "oauth" ? (
+                <Button size="sm" className="cursor-pointer" onClick={() => void authorize(connector.id)}>
+                  连接（OAuth 授权）
+                </Button>
+              ) : (
+                <p className="text-xs text-muted-foreground">
+                  无鉴权连接器由管理员管理，无需在此操作。
+                </p>
+              )}
+            </CardContent>
+          </Card>
+        ))}
+      </div>
+    </div>
   );
 }

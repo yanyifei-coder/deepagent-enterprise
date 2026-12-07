@@ -60,6 +60,8 @@ type HarnessMessage = {
   approvalDecided?: "approve" | "reject" | null;
   /** 用户消息附件（UI 显示用） */
   attachments?: CompleteAttachment[];
+  /** 模型思考内容（reasoning） */
+  thinking?: string;
 };
 
 type Session = {
@@ -128,7 +130,13 @@ function convertMessage(message: HarnessMessage): ThreadMessageLike {
   return {
     role: message.role,
     id: message.id,
-    content: [{ type: "text", text: message.content }],
+    // thinking（reasoning）在前 + 正文在后，thread.aui 的 groupBy 会把 reasoning 归组
+    content: [
+      ...(message.thinking
+        ? [{ type: "reasoning" as const, text: message.thinking }]
+        : []),
+      { type: "text" as const, text: message.content },
+    ],
     ...(message.attachments?.length ? { attachments: message.attachments } : {}),
   };
 }
@@ -235,6 +243,11 @@ function useHarnessRuntime(principal: Principal) {
                 ? (m.payload.actions as { name: string; args: Record<string, unknown> }[])
                 : undefined,
             approvalDecided: decided,
+            // 历史回放：assistant 消息带落库的思考内容
+            thinking:
+              m.role === "assistant" && typeof m.payload.reasoning === "string"
+                ? m.payload.reasoning
+                : undefined,
             attachments:
               m.role === "user" && replayAttachments?.length
                 ? replayAttachments
@@ -303,6 +316,29 @@ function useHarnessRuntime(principal: Principal) {
             return [
               ...current,
               { id: `stream-${crypto.randomUUID()}`, role: "assistant", content: piece },
+            ];
+          });
+        } else if (event.event === "thinking.delta") {
+          const piece = String(event.data.text ?? "");
+          if (!piece) return;
+          setMessages((current) => {
+            const last = current[current.length - 1];
+            if (last && last.role === "assistant" && last.id.startsWith("stream-")) {
+              const updated = [...current];
+              updated[updated.length - 1] = {
+                ...last,
+                thinking: (last.thinking ?? "") + piece,
+              };
+              return updated;
+            }
+            return [
+              ...current,
+              {
+                id: `stream-${crypto.randomUUID()}`,
+                role: "assistant",
+                content: "",
+                thinking: piece,
+              },
             ];
           });
         } else if (event.event === "tool.executed") {

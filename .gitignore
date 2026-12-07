@@ -8,3 +8,7 @@ __pycache__/
 dist/
 node_modules/
 reference/
+.agents/
+.claude/
+.codebuddy/
+skills-lock.json

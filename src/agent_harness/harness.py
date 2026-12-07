@@ -2,7 +2,7 @@ from deepagents import create_deep_agent
 from deepagents.backends import CompositeBackend
 from deepagents.middleware.skills import SkillsMiddleware
 from langchain_core.tools import BaseTool
-from langchain_openai import ChatOpenAI
+from langchain_deepseek import ChatDeepSeek
 from langgraph.checkpoint.base import BaseCheckpointSaver
 from langgraph.checkpoint.memory import InMemorySaver
 
@@ -79,8 +79,10 @@ def build_model(tenant_id: str | None = None):
     if api_key:
         kwargs["api_key"] = api_key
     if base_url:
-        kwargs["base_url"] = base_url
-    return ChatOpenAI(**kwargs)
+        kwargs["api_base"] = base_url
+    # ChatDeepSeek（OpenAI 兼容）保留第三方模型的 reasoning_content 思考字段，
+    # 供前端 thinking 折叠面板显示；ChatOpenAI 会丢弃非标字段。
+    return ChatDeepSeek(**kwargs)
 
 
 def build_agent(

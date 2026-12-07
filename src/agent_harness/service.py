@@ -26,6 +26,7 @@ class RunResult:
 
 
 DeltaCallback = Callable[[str], Awaitable[None]]
+ThinkingCallback = Callable[[str], Awaitable[None]]
 
 
 def _interrupt_info(result: dict) -> dict | None:
@@ -110,6 +111,7 @@ async def run(
     principal: Principal,
     on_delta: DeltaCallback | None = None,
     attachments: list[dict] | None = None,
+    on_thinking: ThinkingCallback | None = None,
 ) -> RunResult:
     token = tool_log.set([])
     try:
@@ -131,6 +133,7 @@ async def run(
             config = {"configurable": {"thread_id": session.id}}
             known_ids = await _existing_tool_ids(agent, config)
             deltas: list[str] = []
+            reasoning: list[str] = []
             result = None
             async for mode, chunk in agent.astream(
                 {"messages": [{"role": "user", "content": prompt}]},
@@ -139,6 +142,14 @@ async def run(
             ):
                 if mode == "messages":
                     message_chunk = chunk[0]
+                    # 模型的思考内容（GLM 等模型的 reasoning_content 字段）
+                    thinking = getattr(message_chunk, "additional_kwargs", {}).get(
+                        "reasoning_content"
+                    ) or getattr(message_chunk, "reasoning_content", None)
+                    if isinstance(message_chunk, AIMessageChunk) and thinking:
+                        reasoning.append(thinking)
+                        if on_thinking is not None:
+                            await on_thinking(thinking)
                     if isinstance(message_chunk, AIMessageChunk) and message_chunk.content:
                         piece = message_chunk.content if isinstance(message_chunk.content, str) else ""
                         if piece:
@@ -204,9 +215,11 @@ async def run(
                     payload={"name": output["name"], "args": output["args"],
                              "tool_call_id": output["tool_call_id"]},
                 )
+            thinking = "".join(reasoning)
             await add_message(
                 db, tenant_id=principal.tenant_id, session_id=session.id,
                 role="assistant", content=_final_text(result),
+                payload={"reasoning": thinking} if thinking else None,
             )
             return RunResult(
                 status="completed", text=_final_text(result), tool_outputs=tool_outputs,
@@ -282,9 +295,15 @@ async def decide(
                     payload={"name": output["name"], "args": output["args"],
                              "tool_call_id": output["tool_call_id"]},
                 )
+            resumed_thinking = "".join(
+                m.additional_kwargs.get("reasoning_content") or ""
+                for m in resumed.get("messages", [])
+                if hasattr(m, "additional_kwargs")
+            )
             await add_message(
                 db, tenant_id=principal.tenant_id, session_id=session.id,
                 role="assistant", content=text,
+                payload={"reasoning": resumed_thinking} if resumed_thinking else None,
             )
             return RunResult(
                 status="completed", text=text,

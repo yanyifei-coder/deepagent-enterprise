@@ -17,6 +17,7 @@ dependencies = [
     "cryptography",
     "langgraph-checkpoint-postgres",
     "pytest-asyncio>=1.5.0",
+    "langchain-deepseek>=1.2.1",
 ]
 
 [project.optional-dependencies]

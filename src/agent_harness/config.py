@@ -15,6 +15,7 @@ class Settings(BaseSettings):
     e2b_domain: str | None = None
     mcp_oauth_client_id: str = "harness"
     mcp_oauth_redirect_uri: str = "http://localhost:8000/api/mcp/oauth/callback"
+    web_origin: str = "http://localhost:3000"  # OAuth 回调完成后的前端跳转地址
     auth_mode: str = "dev"  # dev | oidc
     oidc_issuer: str = ""
     oidc_client_id: str = ""
