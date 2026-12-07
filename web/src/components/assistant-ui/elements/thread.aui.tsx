@@ -9,6 +9,10 @@ import { File, getFileHref } from "@/components/assistant-ui/elements/file";
 import { ThreadFollowupSuggestions } from "@/components/assistant-ui/elements/follow-up-suggestions.aui";
 import { Image as MessageImage } from "@/components/assistant-ui/elements/image";
 import { MarkdownText } from "@/components/assistant-ui/elements/markdown-text";
+import StreamdownText from "@/components/assistant-ui/elements/streamdown-text";
+
+// 渲染器开关：streamdown（Shiki/KaTeX/Mermaid/按块渲染）或 react-markdown（轻量）
+const MD_RENDERER: "streamdown" | "markdown" = "streamdown";
 import {
   Reasoning,
   ReasoningContent,
@@ -755,7 +759,7 @@ const AssistantMessage: FC = () => {
                 );
               }
               case "text":
-                return <MarkdownText />;
+                return MD_RENDERER === "streamdown" ? <StreamdownText /> : <MarkdownText />;
               case "reasoning":
                 return <Reasoning {...part} />;
               case "tool-call":

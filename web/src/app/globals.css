@@ -1,6 +1,8 @@
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
 
 @custom-variant dark (&:is(.dark *));
 
@@ -141,3 +143,6 @@
   --color-background: var(--background);
   --color-foreground: var(--foreground);
 }
+/* streamdown: caret 与代码块控件类由库运行时拼接，需要 source 扫描 */
+@source "../node_modules/@assistant-ui/react-streamdown/dist";
+@source "../node_modules/streamdown/dist";
