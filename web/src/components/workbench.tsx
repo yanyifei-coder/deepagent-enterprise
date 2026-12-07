@@ -23,8 +23,12 @@ import {
 } from "lucide-react";
 import {
   AssistantRuntimeProvider,
+  CompositeAttachmentAdapter,
   makeAssistantToolUI,
+  SimpleImageAttachmentAdapter,
+  SimpleTextAttachmentAdapter,
   useExternalStoreRuntime,
+  type CompleteAttachment,
   type ThreadMessageLike,
   type ToolCallMessagePartComponent,
 } from "@assistant-ui/react";
@@ -54,6 +58,8 @@ type HarnessMessage = {
   approvalActions?: { name: string; args: Record<string, unknown> }[];
   /** 审批已决定的结果（历史回放） */
   approvalDecided?: "approve" | "reject" | null;
+  /** 用户消息附件（UI 显示用） */
+  attachments?: { id: string; type: string; name: string }[];
 };
 
 type Session = {
@@ -123,6 +129,7 @@ function convertMessage(message: HarnessMessage): ThreadMessageLike {
     role: message.role,
     id: message.id,
     content: [{ type: "text", text: message.content }],
+    ...(message.attachments?.length ? { attachments: message.attachments } : {}),
   };
 }
 
@@ -318,7 +325,7 @@ function useHarnessRuntime(principal: Principal) {
 
   /** 新会话首条消息也会立即上屏用户气泡 */
   const runUserPrompt = useCallback(
-    async (prompt: string) => {
+    async (prompt: string, attachments?: CompleteAttachment[]) => {
       setError("");
       if (!sessionRef.current) {
         const session = await api.createSession(prompt.slice(0, 40) || "新会话");
@@ -329,7 +336,16 @@ function useHarnessRuntime(principal: Principal) {
       }
       setMessages((current) => [
         ...current,
-        { id: crypto.randomUUID(), role: "user", content: prompt },
+        {
+          id: crypto.randomUUID(),
+          role: "user",
+          content: prompt,
+          attachments: attachments?.map((a) => ({
+            id: a.id,
+            type: a.type,
+            name: a.name,
+          })),
+        },
       ]);
 
       setIsRunning(true);
@@ -346,9 +362,25 @@ function useHarnessRuntime(principal: Principal) {
   );
 
   const onNew = useCallback(
-    async (message: { content: { type: string; text?: string }[] }) => {
+    async (message: {
+      content: { type: string; text?: string }[];
+      attachments?: readonly CompleteAttachment[];
+    }) => {
       const textPart = message.content.find((part) => part.type === "text");
-      await runUserPrompt(textPart?.text ?? "");
+      let prompt = textPart?.text ?? "";
+
+      // 附件内容并入 prompt：文本以内联标签、图片以 markdown 引用
+      for (const attachment of message.attachments ?? []) {
+        for (const part of attachment.content) {
+          if (part.type === "text") {
+            prompt += `\n\n[附件：${attachment.name}]\n${part.text}`;
+          } else if (part.type === "image") {
+            prompt += `\n\n[图片：${attachment.name}](${part.image})`;
+          }
+        }
+      }
+
+      await runUserPrompt(prompt, message.attachments ? [...message.attachments] : undefined);
     },
     [runUserPrompt],
   );
@@ -365,6 +397,12 @@ function useHarnessRuntime(principal: Principal) {
     onCancel,
     onRespondToToolApproval: async ({ approvalId, approved }) => {
       await decide(approvalId, approved ? "approve" : "reject");
+    },
+    adapters: {
+      attachments: new CompositeAttachmentAdapter([
+        new SimpleImageAttachmentAdapter(),
+        new SimpleTextAttachmentAdapter(),
+      ]),
     },
   });
 
