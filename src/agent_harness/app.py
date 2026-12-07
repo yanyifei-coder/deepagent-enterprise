@@ -316,13 +316,32 @@ async def session_messages(session_id: str, principal: Principal = Depends(auth)
         if result.scalar_one_or_none() is None:
             raise HTTPException(status_code=404, detail="session not found")
         messages = await list_messages(db, principal.tenant_id, session_id)
-        return [
-            {
-                "id": m.id, "role": m.role, "content": m.content,
-                "payload": m.payload, "created_at": m.created_at.isoformat(),
-            }
+        # 审批请求消息附上当前审批状态，回放时前端据此渲染已决收据而非闸门
+        approval_ids = {
+            m.payload.get("approval_id")
             for m in messages
-        ]
+            if m.payload.get("approval_id")
+        }
+        approval_status = {}
+        if approval_ids:
+            rows = await db.execute(
+                select(ApprovalRow).where(
+                    ApprovalRow.id.in_(approval_ids),
+                    ApprovalRow.tenant_id == principal.tenant_id,
+                )
+            )
+            approval_status = {a.id: a.status for a in rows.scalars()}
+        enriched = []
+        for m in messages:
+            payload = dict(m.payload)
+            approval_id = payload.get("approval_id")
+            if approval_id and approval_id in approval_status:
+                payload["approval_status"] = approval_status[approval_id]
+            enriched.append({
+                "id": m.id, "role": m.role, "content": m.content,
+                "payload": payload, "created_at": m.created_at.isoformat(),
+            })
+        return enriched
 
 
 @app.get("/api/sessions/{session_id}/audit")

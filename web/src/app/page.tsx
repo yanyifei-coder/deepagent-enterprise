@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { AdminConsole } from "@/components/admin-console";
 import { MySkills } from "@/components/my-skills";
 import { Workbench } from "@/components/workbench";
 import { Button } from "@/components/ui/button";
@@ -136,11 +135,14 @@ export default function Home() {
           <TabsList>
             <TabsTrigger value="workbench">工作台</TabsTrigger>
             <TabsTrigger value="skills">我的 Skills</TabsTrigger>
-            {isAdmin && <TabsTrigger value="admin">管理后台</TabsTrigger>}
+            {isAdmin && (
+              <a href="/dashboard" className="inline-flex items-center px-2 py-1 text-sm text-muted-foreground transition-colors hover:text-foreground">
+                管理后台 ↗
+              </a>
+            )}
           </TabsList>
           <TabsContent value="workbench" className="mt-4 h-[calc(100%-3.5rem)]"><Workbench principal={principal} /></TabsContent>
           <TabsContent value="skills"><MySkills /></TabsContent>
-          {isAdmin && <TabsContent value="admin"><AdminConsole /></TabsContent>}
         </Tabs>
       </div>
     </main>

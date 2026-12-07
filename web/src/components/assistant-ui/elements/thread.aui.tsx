@@ -810,6 +810,12 @@ const AssistantMessage: FC = () => {
 };
 
 const AssistantActionBar: FC = () => {
+  // 纯工具调用/审批消息（无文本部分）不显示复制/刷新/更多操作栏
+  const hasText = useAuiState(
+    (s) => s.message.content.some((part) => part.type === "text"),
+  );
+  if (!hasText) return null;
+
   return (
     <ActionBarPrimitive.Root
       hideWhenRunning
