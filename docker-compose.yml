@@ -17,15 +17,34 @@ services:
     environment:
       DATABASE_URL: postgresql+psycopg://harness:harness@postgres:5432/harness
       AUTH_SECRET: dev-only-change-me
+      AUTH_MODE: ${AUTH_MODE:-dev}
       MODEL: openai:gpt-5.5
       SANDBOX_MODE: ${SANDBOX_MODE:-mock}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       E2B_DOMAIN: ${E2B_DOMAIN:-}
+      MCP_ALLOW_LOCAL: ${MCP_ALLOW_LOCAL:-false}
     ports:
       - "8000:8000"
     depends_on:
       postgres:
         condition: service_healthy
+    # SANDBOX_MODE=docker 时挂载宿主 Docker 引擎（容器内创建兄弟沙箱容器）。
+    # 仅限可信环境：挂载 docker.sock 等于授予宿主 root 等价权限。
+    volumes:
+      - ${DOCKER_SOCK_MOUNT:-/dev/null}:/var/run/docker.sock
+
+  web:
+    image: node:22-alpine
+    working_dir: /app
+    command: sh -c "npm install && npm run dev"
+    environment:
+      API_BASE_URL: http://api:8000
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./web:/app
+    depends_on:
+      - api
 
 volumes:
   pgdata:

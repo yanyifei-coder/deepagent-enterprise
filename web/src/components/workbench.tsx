@@ -210,16 +210,39 @@ export function Workbench({ principal }: { principal: Principal }) {
           <Separator className="mb-3" />
           <div className="space-y-3" role="list" aria-label="待审批列表">
             {approvals.length === 0 && <p className="text-sm text-muted-foreground">没有待审批操作</p>}
-            {approvals.map((approval) => (
+            {approvals.map((approval) => {
+              const actions = approval.payload.actions ?? [];
+              const argsText = (action: { name?: string; args?: Record<string, unknown> }) =>
+                action.args ? JSON.stringify(action.args, null, 2) : "";
+              return (
               <div key={approval.id} className="rounded-md border p-3 text-sm">
-                <Badge variant={approval.kind === "command" ? "destructive" : "secondary"}>
-                  {approval.kind === "command" ? "命令" : "工具"}
-                </Badge>
-                <p className="mt-2 wrap-anywhere">
-                  {approval.command ||
-                    approval.payload.actions?.map((action) => action.name).join(", ") ||
-                    "工具调用"}
-                </p>
+                <div className="flex items-center gap-2">
+                  <Badge variant={approval.kind === "command" ? "destructive" : "secondary"}>
+                    {approval.kind === "command" ? "命令" : "工具"}
+                  </Badge>
+                  <span className="text-xs text-muted-foreground">
+                    {approval.session_id ? `会话 ${approval.session_id.slice(0, 8)}` : ""}
+                  </span>
+                </div>
+                {approval.command && (
+                  <pre className="mt-2 rounded bg-muted/60 p-2 text-xs wrap-anywhere whitespace-pre-wrap">
+                    {approval.command}
+                  </pre>
+                )}
+                {actions.length > 0 && (
+                  <div className="mt-2 space-y-2">
+                    {actions.map((action, index) => (
+                      <div key={index} className="rounded bg-muted/60 p-2">
+                        <p className="font-mono text-xs">{action.name}</p>
+                        {action.args && Object.keys(action.args).length > 0 && (
+                          <pre className="mt-1 text-xs wrap-anywhere whitespace-pre-wrap">
+                            {argsText(action)}
+                          </pre>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
                 <div className="mt-3 flex gap-2">
                   <Button
                     size="sm"
@@ -238,7 +261,8 @@ export function Workbench({ principal }: { principal: Principal }) {
                   </Button>
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         </CardContent>
       </Card>

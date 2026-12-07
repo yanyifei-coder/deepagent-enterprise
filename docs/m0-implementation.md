@@ -261,6 +261,13 @@ harness(:8001) 发起授权 → 用户 MCP 服务器(:8000) DCR → Gitee 登录
 
 **CI 固化（M2-5）**：`tests/test_m2_mcp_interop.py` 把上述链路做成可重复的自动化测试——进程内启动 reference/mymcp 服务器（patch `httpx.get` 使 Gitee 验证器接受任意 token，patch 必须覆盖 mint 与工具调用全程，此前作用域过早退出是主要坑），用 OAuthProxy 自身的 DCR + 授权码兑换铸造真实 FastMCP token（`register_client` → 写 `ClientCode` → `exchange_authorization_code`），seed 进 harness 的 `mcp_grants` 后走 `connector_tools` 全链路断言：7 个工具按 allowlist 过滤（get_time/roll_dice 保留、list_my_repos 被过滤）、前缀正确、`get_time` 真实调用返回 `[ci-user]`。所有协程跑在服务器线程的事件循环上（存储状态绑定该 loop）。依赖 `reference/mymcp` checkout，缺失时自动跳过；无需真实 Gitee 凭证，CI 可跑。
 
+## 20. M2-6 审批详情、部署收尾与 CI
+
+- 审批面板：待审批卡片展示完整上下文——kind 徽章 + 会话短 ID + 命令以等宽块呈现 + 工具审批逐个 action 显示工具名与 JSON 参数；批准/拒绝按钮不变。前端构建通过。
+- docker-compose：新增 `web` 服务（node:22-alpine，Next dev 挂载 `./web`，`API_BASE_URL` 指向 api）；api 增加 `AUTH_MODE`/`MCP_ALLOW_LOCAL` 环境变量；Docker 沙箱模式下挂载 `docker.sock`（文档标注安全边界：等于宿主 root 等价权限，仅限可信环境）。
+- CI：`.github/workflows/ci.yml`——后端 job（uv sync --extra docker、ruff、pytest，SQLite + mock 沙箱）与前端 job（npm ci + build）。
+
+
 ## 16. M2-1 Docker 沙箱后端
 
 关于"E2B 能否 Docker 部署"的结论：官方自托管（e2b-dev/infra）是整套 Kubernetes 基础设施，不能单容器跑；云端版需要 API Key。对单主机部署，同样的隔离语义可以直接用 Docker 实现——为此新增 `DockerSandboxBackend`（`SANDBOX_MODE=docker`）：

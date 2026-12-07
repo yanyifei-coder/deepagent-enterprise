@@ -21,6 +21,7 @@
 - M2-2：会话历史持久化——每次运行的 prompt/工具输出/审批/回复落库，`GET /api/sessions/{id}/messages` 回放，前端刷新不再丢消息。
 - M2-3：Skill 规范校验（SKILL.md frontmatter 按Agent Skills 规范 + 正文预算）与沙箱脚本挂载（已发布 Skill 文件运行前镜像进沙箱，可直接执行）。
 - M2-4：共享 + 个人 Skill 分层——共享库管理员只读维护，个人层每用户可写、Agent 可沉淀，同名时个人版覆盖共享版（last-wins）。
+- M2-5/6：MCP 互通契约测试固化（可 CI）、审批面板详情、docker-compose 三件套（含 Docker 沙箱模式）与 GitHub Actions CI。
 
 SCIM 用户同步、SaaS 每租户 IdP 配置仍在后续阶段。
 
@@ -47,11 +48,15 @@ npm run dev
 
 访问 `http://localhost:3000`，用开发态登录进入。`/api` 请求由 Next 代理到 `http://127.0.0.1:8000`。
 
-容器（Postgres + API）：
+容器（Postgres + API + 前端）：
 
 ```bash
 docker compose up --build
 ```
+
+- 访问 `http://localhost:3000`（Next dev）或直连 API `http://localhost:8000/docs`。
+- Docker 沙箱：`SANDBOX_MODE=docker docker compose up --build`。需要挂载宿主 Docker 引擎（compose 里 `DOCKER_SOCK_MOUNT=/var/run/docker.sock`，Windows 默认已配置）；注意挂载 docker.sock 等于授予容器宿主级权限，仅限可信环境。
+- CI：GitHub Actions 自动跑后端 ruff + pytest 与前端构建（`.github/workflows/ci.yml`）。
 
 ## 最小链路
 
