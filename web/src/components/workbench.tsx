@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useRef, useState, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -9,18 +9,73 @@ import {
   type ThreadMessageLike,
 } from "@assistant-ui/react";
 import { Thread } from "@/components/assistant-ui/elements/thread.aui";
+import {
+  ApprovalCard,
+  type ApprovalState,
+} from "@/components/assistant-ui/elements/approval-card";
 import { api, streamRun, type Approval, type Principal, type StreamEvent } from "@/lib/api";
 
 type HarnessMessage = {
   id: string;
-  role: "user" | "assistant" | "tool" | "system";
-  /** user/assistant: markdown text; tool: output; system: notice */
+  role: "user" | "assistant" | "tool" | "approval" | "system";
+  /** user/assistant: markdown text; tool: output; approval: command; system: notice */
   content: string;
+  /** tool 输出的调用 id */
   toolCallId?: string;
   toolName?: string;
+  /** approval 卡片的状态与决定句柄 */
+  approvalId?: string;
+  approvalKind?: "command" | "tool";
 };
 
-function convertMessage(message: HarnessMessage): ThreadMessageLike {
+type ApprovalDecider = (approvalId: string, decision: "approve" | "reject") => Promise<void>;
+
+/** approval 消息 → 对话流内联的 ApprovalCard（assistant-ui elements） */
+function ApprovalTurn({
+  message,
+  decide,
+}: {
+  message: HarnessMessage;
+  decide: ApprovalDecider;
+}) {
+  const [state, setState] = useState<ApprovalState>("request");
+  const destructive = message.approvalKind === "command";
+  const command = message.content && !message.content.startsWith("需要审批")
+    ? message.content
+    : "";
+
+  const answer = async (decision: "approve" | "reject") => {
+    setState(decision === "approve" ? "running" : "denied");
+    try {
+      await decide(message.approvalId ?? "", decision);
+      if (decision === "approve") setState("done");
+    } catch {
+      setState("request");
+    }
+  };
+
+  return (
+    <div className="my-2 w-full max-w-[560px]">
+      <ApprovalCard
+        state={state}
+        variant={destructive ? "destructive" : "default"}
+        title={destructive ? "执行沙箱命令" : "调用高危工具"}
+        subtitle="Agent 请求执行以下操作，需要你的确认"
+        command={command || undefined}
+        allowOnceLabel="批准"
+        denyLabel="拒绝"
+        statusLabel={state === "denied" ? "已拒绝" : "已批准，执行完成"}
+        onAllowOnce={() => void answer("approve")}
+        onDeny={() => void answer("reject")}
+      />
+    </div>
+  );
+}
+
+function convertMessage(
+  message: HarnessMessage,
+  decide: ApprovalDecider,
+): ThreadMessageLike {
   if (message.role === "tool") {
     return {
       role: "assistant",
@@ -44,30 +99,20 @@ function convertMessage(message: HarnessMessage): ThreadMessageLike {
     };
   }
   return {
-    role: message.role,
+    role: message.role === "approval" ? "assistant" : message.role,
     id: message.id,
     content: [{ type: "text", text: message.content }],
   };
 }
 
-function useHarnessRuntime(principal: Principal, refreshApprovals: () => Promise<void>) {
+function useHarnessRuntime(principal: Principal) {
   const [messages, setMessages] = useState<HarnessMessage[]>([]);
   const [isRunning, setIsRunning] = useState(false);
   const [sessions, setSessions] = useState<Session[]>([]);
   const [sessionId, setSessionId] = useState("");
-  const [approvals, setApprovals] = useState<Approval[]>([]);
   const [error, setError] = useState("");
   const sessionRef = useRef(sessionId);
   sessionRef.current = sessionId;
-
-  const refreshApprovalsInner = useCallback(async () => {
-    try {
-      setApprovals(await api.approvals());
-    } catch (err) {
-      setError(String(err));
-    }
-    await refreshApprovals();
-  }, [refreshApprovals]);
 
   const loadSessions = useCallback(async () => {
     try {
@@ -106,18 +151,30 @@ function useHarnessRuntime(principal: Principal, refreshApprovals: () => Promise
     }
   }, []);
 
+  const decide = useCallback(async (approvalId: string, decision: "approve" | "reject") => {
+    await api.decide(approvalId, decision);
+  }, []);
+
   const runPrompt = useCallback(
-    async (prompt: string, assistantId: string, onDelta: (piece: string) => void) => {
+    async (prompt: string) => {
       const sid = sessionRef.current;
       if (!sid) throw new Error("no active session");
-      let firstDelta = true;
       const handle = (event: StreamEvent) => {
         if (event.event === "message.delta") {
           const piece = String(event.data.text ?? "");
-          if (piece) {
-            onDelta(piece);
-            firstDelta = false;
-          }
+          if (!piece) return;
+          setMessages((current) => {
+            const last = current[current.length - 1];
+            if (last && last.role === "assistant" && last.id.startsWith("stream-")) {
+              const updated = [...current];
+              updated[updated.length - 1] = { ...last, content: last.content + piece };
+              return updated;
+            }
+            return [
+              ...current,
+              { id: `stream-${crypto.randomUUID()}`, role: "assistant", content: piece },
+            ];
+          });
         } else if (event.event === "tool.executed") {
           setMessages((current) => [
             ...current,
@@ -125,7 +182,6 @@ function useHarnessRuntime(principal: Principal, refreshApprovals: () => Promise
               id: crypto.randomUUID(),
               role: "tool",
               content: String(event.data.output ?? ""),
-              toolCallId: crypto.randomUUID(),
             },
           ]);
         } else if (event.event === "approval.requested") {
@@ -133,37 +189,20 @@ function useHarnessRuntime(principal: Principal, refreshApprovals: () => Promise
             ...current,
             {
               id: crypto.randomUUID(),
-              role: "system",
-              content: `需要审批：${String(event.data.command ?? "高危工具调用")}`,
+              role: "approval",
+              content: String(event.data.command ?? ""),
+              approvalId: String(event.data.approval_id ?? ""),
+              approvalKind: (event.data.kind as "command" | "tool") ?? "command",
             },
           ]);
-          void refreshApprovalsInner();
         } else if (event.event === "error") {
           setError(String(event.data.detail ?? "运行失败"));
         }
       };
       await streamRun(sid, prompt, handle);
     },
-    [refreshApprovalsInner],
-  );
-
-  const appendAssistant = useCallback(
-    (assistantId: string) => {
-      setMessages((current) => [
-        ...current,
-        { id: assistantId, role: "assistant", content: "" },
-      ]);
-    },
     [],
   );
-
-  const appendDelta = useCallback((assistantId: string, piece: string) => {
-    setMessages((current) =>
-      current.map((m) =>
-        m.id === assistantId ? { ...m, content: m.content + piece } : m,
-      ),
-    );
-  }, []);
 
   const onNew = useCallback(
     async (message: { content: { type: string; text?: string }[] }) => {
@@ -185,29 +224,32 @@ function useHarnessRuntime(principal: Principal, refreshApprovals: () => Promise
       }
 
       setIsRunning(true);
-      const assistantId = crypto.randomUUID();
-      appendAssistant(assistantId);
       try {
-        await runPrompt(prompt, assistantId, (piece) => appendDelta(assistantId, piece));
+        await runPrompt(prompt);
       } catch (err) {
         setError(String(err));
       } finally {
         setIsRunning(false);
-        void refreshApprovalsInner();
         void loadSessions();
       }
     },
-    [appendAssistant, appendDelta, loadSessions, refreshApprovalsInner, runPrompt],
+    [loadSessions, runPrompt],
   );
 
   const onCancel = useCallback(async () => {
-    // SSE 流随连接关闭而终止；后端 run 完成后状态照常落库
     setIsRunning(false);
   }, []);
 
   const runtime = useExternalStoreRuntime({
     isRunning,
-    messages: messages.map(convertMessage) as unknown as readonly HarnessMessage[],
+    messages: messages.map((m) =>
+      m.role === "approval"
+        ? convertMessage(
+            { ...m, role: "system", content: m.content },
+            decide,
+          )
+        : convertMessage(m, decide),
+    ) as unknown as readonly HarnessMessage[],
     convertMessage: convertMessage as unknown as (m: HarnessMessage) => ThreadMessageLike,
     onNew: onNew as never,
     onCancel,
@@ -218,11 +260,10 @@ function useHarnessRuntime(principal: Principal, refreshApprovals: () => Promise
     messages,
     sessions,
     sessionId,
-    approvals,
     error,
-    isRunning,
     createSession,
     selectSession,
+    decide,
     principalId: `${principal.user_id} · ${principal.role}`,
   };
 }
@@ -234,19 +275,20 @@ type Session = {
 };
 
 export function Workbench({ principal }: { principal: Principal }) {
-  const refreshApprovals = useCallback(async () => {
-    // no-op hook for parity; runtime provider owns approval refresh
-  }, []);
-  const harness = useHarnessRuntime(principal, refreshApprovals);
+  const harness = useHarnessRuntime(principal);
 
-  const approvalPanel = useMemo(
-    () => <ApprovalPanel approvals={harness.approvals} />,
-    [harness.approvals],
+  // approval 消息 → 内联 ApprovalCard；其余交给 Thread 默认渲染
+  const renderNode = useCallback(
+    (message: HarnessMessage): ReactNode | undefined => {
+      if (message.role !== "approval") return undefined;
+      return <ApprovalTurn message={message} decide={harness.decide} />;
+    },
+    [harness.decide],
   );
 
   return (
     <AssistantRuntimeProvider runtime={harness.runtime}>
-      <div className="grid gap-4 lg:grid-cols-[220px_minmax(0,1fr)_300px]">
+      <div className="grid gap-4 lg:grid-cols-[220px_minmax(0,1fr)]">
         <aside className="lg:col-span-1">
           <Sidebar
             sessions={harness.sessions}
@@ -269,11 +311,10 @@ export function Workbench({ principal }: { principal: Principal }) {
           )}
           <div className="bg-background px-4 pb-3 pt-2">
             <div className="mx-auto max-w-3xl text-center text-xs text-muted-foreground">
-              Enter 发送 · Shift+Enter 换行 · 高危操作会出现在待审批面板
+              Enter 发送 · Shift+Enter 换行 · 高危操作会在对话内弹出审批卡片
             </div>
           </div>
         </main>
-        <aside className="lg:col-span-1">{approvalPanel}</aside>
       </div>
     </AssistantRuntimeProvider>
   );
@@ -318,63 +359,6 @@ function Sidebar({
         </div>
       </nav>
       <p className="truncate px-2 text-xs text-muted-foreground">{identity}</p>
-    </div>
-  );
-}
-
-function ApprovalPanel({ approvals }: { approvals: Approval[] }) {
-  return (
-    <div className="sticky top-4 rounded-xl border bg-card">
-      <div className="px-4 py-3">
-        <h3 className="text-sm font-medium">待审批</h3>
-      </div>
-      <div className="space-y-3 border-t p-3" role="list" aria-label="待审批列表">
-        {approvals.length === 0 && (
-          <p className="text-sm text-muted-foreground">没有待审批操作</p>
-        )}
-        {approvals.map((approval) => {
-          const actions = approval.payload.actions ?? [];
-          return (
-            <div key={approval.id} className="rounded-md border p-3 text-sm">
-              <div className="flex items-center gap-2">
-                <Badge variant={approval.kind === "command" ? "destructive" : "secondary"}>
-                  {approval.kind === "command" ? "命令" : "工具"}
-                </Badge>
-                <span className="text-xs text-muted-foreground">
-                  {approval.session_id ? `会话 ${approval.session_id.slice(0, 8)}` : ""}
-                </span>
-              </div>
-              {approval.command && (
-                <pre className="mt-2 rounded bg-muted/60 p-2 text-xs whitespace-pre-wrap wrap-anywhere">
-                  {approval.command}
-                </pre>
-              )}
-              {actions.length > 0 && (
-                <div className="mt-2 space-y-2">
-                  {actions.map((action, index) => (
-                    <div key={index} className="rounded bg-muted/60 p-2">
-                      <p className="font-mono text-xs">{action.name}</p>
-                      {action.args && Object.keys(action.args).length > 0 && (
-                        <pre className="mt-1 text-xs wrap-anywhere whitespace-pre-wrap">
-                          {JSON.stringify(action.args, null, 2)}
-                        </pre>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              )}
-              <div className="mt-3 flex gap-2">
-                <Button size="sm" className="cursor-pointer">
-                  批准
-                </Button>
-                <Button size="sm" variant="outline" className="cursor-pointer">
-                  拒绝
-                </Button>
-              </div>
-            </div>
-          );
-        })}
-      </div>
     </div>
   );
 }
